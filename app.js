@@ -812,6 +812,7 @@
       const h = roundHours(shift.hours);
       if (shift.type === "DN" && h > 0) return `${label} (dobra +${formatHoursShort(h)})`;
       if (shift.type === "DN") return `${label} (dobra)`;
+      if (shift.type === "D" || shift.type === "N") return `${label} (${shiftShortLabel(shift.type, h)})`;
       if (shift.type && h > 0) return `${label} (+${formatHoursShort(h)})`;
       if (!shift.type && h > 0) return `${label} (${formatHoursShort(h)})`;
       return label;
@@ -915,6 +916,7 @@
           const h = roundHours(shift.hours);
           if (shift.type === "DN" && h > 0) return `${d} (DN+${formatHoursShort(h)})`;
           if (shift.type === "DN") return `${d} (DN)`;
+          if (shift.type === "D" || shift.type === "N") return `${d} (${shiftShortLabel(shift.type, h)})`;
           if (shift.type && h > 0) return `${d} (+${formatHoursShort(h)})`;
           if (!shift.type && h > 0) return `${d} (${formatHoursShort(h)})`;
           return String(d);
@@ -957,6 +959,7 @@
           const h = roundHours(shift.hours);
           if (shift.type === "DN" && h > 0) return `${d} (DN+${formatHoursShort(h)})`;
           if (shift.type === "DN") return `${d} (DN)`;
+          if (shift.type === "D" || shift.type === "N") return `${d} (${shiftShortLabel(shift.type, h)})`;
           if (shift.type && h > 0) return `${d} (+${formatHoursShort(h)})`;
           if (!shift.type && h > 0) return `${d} (${formatHoursShort(h)})`;
           return String(d);
