@@ -194,7 +194,7 @@
       ? DEFAULT_PAYER
       : String(incomingSettings.payer ?? "");
     const rawReceipts = Array.isArray(parsed.receipts) ? parsed.receipts : [];
-    const receipts = previousVersion < 3
+    let receipts = previousVersion < 3
       ? rawReceipts.map((receipt) => (receipt && !String(receipt.payer || "").trim() ? { ...receipt, payer: DEFAULT_PAYER } : receipt))
       : rawReceipts;
     const shifts = parsed.shifts && typeof parsed.shifts === "object" ? { ...parsed.shifts } : {};
@@ -220,6 +220,36 @@
         rateHour: Number(person?.rateHour || 0),
       }))
       : [];
+    receipts = receipts.map((receipt) => {
+      if (!receipt || typeof receipt !== "object") return receipt;
+      const person = people.find((entry) => entry.id === receipt.personId);
+      const rawIds = Array.isArray(receipt.shiftIds)
+        ? receipt.shiftIds
+        : (Array.isArray(receipt.shifts)
+          ? receipt.shifts.map((shift) => shift?.id || (receipt.personId && /^\d{4}-\d{2}-\d{2}$/.test(shift?.date || "") ? `${receipt.personId}|${shift.date}` : ""))
+          : []);
+      const uniqueIds = [...new Set(rawIds.filter((id) => String(id || "").startsWith(`${receipt.personId}|`)))];
+      const rawShifts = Array.isArray(receipt.shifts) ? receipt.shifts : [];
+      const normalizedShifts = uniqueIds.map((id) => {
+        const saved = rawShifts.find((shift) => shift?.id === id);
+        const date = String(id).includes("|") ? String(id).split("|").slice(1).join("|") : String(saved?.date || "");
+        const rawType = saved?.type || shifts[id] || "";
+        const type = rawType === "D" || rawType === "N" || rawType === "DN" ? rawType : "";
+        const hours = roundHours(saved?.hours > 0 ? saved.hours : (hours[id] || 0));
+        return { id, date, type, hours };
+      }).filter((shift) => /^\d{4}-\d{2}-\d{2}$/.test(shift.date));
+      const savedAmount = roundMoney(receipt.amount || 0);
+      return {
+        ...receipt,
+        personName: person?.name || receipt.personName || "",
+        role: person?.role || receipt.role || "",
+        document: person?.document || receipt.document || "",
+        amount: savedAmount,
+        amountWords: receipt.amountWords || (savedAmount > 0 ? amountInWords(savedAmount) : ""),
+        shiftIds: normalizedShifts.map((shift) => shift.id),
+        shifts: normalizedShifts,
+      };
+    });
     return {
       ...base,
       ...parsed,
@@ -903,6 +933,48 @@
     return `<section class="card section"><div class="section-head"><div><h2>Equipe na ${escapeHTML(week.label)}</h2><p>Veja quem trabalhou nesta semana (segunda a domingo) e selecione ou emita o recibo direto.</p></div>${batchButton}</div>${body}</section>`;
   }
 
+  function monthlyRosterSection() {
+    if (!store.people.length) return "";
+    const entries = store.people.map((person) => {
+      const all = shiftsForPeriod(person.id, selectedMonth, null);
+      if (!all.length) return null;
+      const pending = all.filter((shift) => !isReceiptIssued(shift.id));
+      const issuedNumbers = [...new Set(all.map((shift) => receiptForShift(shift.id)?.number).filter(Boolean))];
+      const pendingAmount = roundMoney(pending.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
+      const totalAmount = roundMoney(all.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
+      return { person, all, pending, issuedNumbers, pendingAmount, totalAmount };
+    }).filter(Boolean);
+
+    const readyToBatch = entries.filter((entry) => entry.pending.length > 0 && entry.pendingAmount > 0);
+    const batchButton = readyToBatch.length
+      ? `<button class="btn secondary small" type="button" data-emit-month-all>Emitir todos pendentes do mês (${readyToBatch.length})</button>`
+      : "";
+
+    const body = entries.length
+      ? `<div class="weekly-queue">${entries.map(({ person, all, pending, issuedNumbers, pendingAmount, totalAmount }) => {
+        const dayText = all.map((shift) => {
+          const d = Number(shift.date.slice(-2));
+          const h = roundHours(shift.hours);
+          if (shift.type === "DN" && h > 0) return `${d} (DN+${formatHoursShort(h)})`;
+          if (shift.type === "DN") return `${d} (DN)`;
+          if (shift.type && h > 0) return `${d} (+${formatHoursShort(h)})`;
+          if (!shift.type && h > 0) return `${d} (${formatHoursShort(h)})`;
+          return String(d);
+        }).join(", ");
+        const isActive = person.id === receiptDraft.personId;
+        const badge = pending.length
+          ? `<span class="status-pill">${pending.length} pendente(s)</span>`
+          : `<span class="status-pill paid">Emitido nº ${issuedNumbers.join(", ")}</span>`;
+        const actions = pending.length
+          ? `<div class="actions"><button class="btn outline small" type="button" data-select-month-person="${escapeHTML(person.id)}">Selecionar</button><button class="btn small" type="button" data-emit-month-person="${escapeHTML(person.id)}" ${pendingAmount <= 0 ? "disabled" : ""}>Emitir ${money(pendingAmount)}</button></div>`
+          : "";
+        return `<div class="weekly-card ${isActive ? "active" : ""}"><div class="weekly-card-top"><div><strong>${escapeHTML(person.name)}</strong><div class="weekly-card-meta">${escapeHTML(person.role || "Sem função")} · Dias: ${escapeHTML(dayText)}</div></div>${badge}</div><div class="weekly-card-top"><strong>${money(pending.length ? pendingAmount : totalAmount)}</strong>${actions}</div></div>`;
+      }).join("")}</div>`
+      : `<div class="empty">Nenhum funcionário tem diárias marcadas em ${escapeHTML(monthLabel())}.</div>`;
+
+    return `<section class="card section"><div class="section-head"><div><h2>Equipe em ${escapeHTML(monthLabel())}</h2><p>Veja quem trabalhou no mês inteiro e selecione ou emita o recibo direto.</p></div>${batchButton}</div>${body}</section>`;
+  }
+
   function receiptForm() {
     if (!store.people.length) {
       return '<section class="card section"><div class="section-head"><div><h2>Emitir recibo</h2><p>Selecione a semana e as diárias ainda não incluídas em outro recibo.</p></div></div><div class="empty">Cadastre pessoas na aba Equipe antes de emitir recibos.</div></section>';
@@ -967,7 +1039,10 @@
       ? `<button class="btn outline" type="button" data-cancel-edit-receipt>Cancelar</button>`
       : "";
 
-    return `<section class="card section"><div class="section-head"><div><h2>${formTitle}</h2><p>${formSubtitle}</p></div>${formTopActions}</div>${weekPills}<form id="receipt-form"><div class="receipt-form"><div><div class="field"><label for="receipt-person">Funcionário</label><select id="receipt-person" data-receipt-person ${editing ? "disabled" : ""}>${personOptions}</select></div><div class="field"><label for="receipt-reason">Referente a</label><input id="receipt-reason" name="reason" value="${escapeHTML(receiptDraft.reason)}" required></div><div class="form-grid"><div class="field wide"><label for="receipt-date">Data do recibo</label><input id="receipt-date" name="date" type="date" value="${escapeHTML(receiptDraft.date)}" required></div><div class="field wide"><label for="receipt-city">Cidade</label><input id="receipt-city" name="city" value="${escapeHTML(receiptDraft.city)}" required></div></div><div class="receipt-total"><span>Valor total</span><strong data-receipt-total>${money(amount)}</strong></div><div data-receipt-rate-hint>${rateHint}</div><div class="actions"><button class="btn" type="submit" ${!selected.length || amount <= 0 ? "disabled" : ""}>${submitLabel}</button>${cancelBtn}</div></div><div><div class="shift-options-head"><h3>${escapeHTML(periodHeading)}</h3>${toggleAllBtn}</div><div class="shift-options">${shiftOptions}</div></div></div></form></section>${weeklyRosterSection(resolvedWeek)}`;
+    const rosterSection = resolvedWeek
+      ? weeklyRosterSection(resolvedWeek)
+      : monthlyRosterSection();
+    return `<section class="card section"><div class="section-head"><div><h2>${formTitle}</h2><p>${formSubtitle}</p></div>${formTopActions}</div>${weekPills}<form id="receipt-form"><div class="receipt-form"><div><div class="field"><label for="receipt-person">Funcionário</label><select id="receipt-person" data-receipt-person ${editing ? "disabled" : ""}>${personOptions}</select></div><div class="field"><label for="receipt-reason">Referente a</label><input id="receipt-reason" name="reason" value="${escapeHTML(receiptDraft.reason)}" required></div><div class="form-grid"><div class="field wide"><label for="receipt-date">Data do recibo</label><input id="receipt-date" name="date" type="date" value="${escapeHTML(receiptDraft.date)}" required></div><div class="field wide"><label for="receipt-city">Cidade</label><input id="receipt-city" name="city" value="${escapeHTML(receiptDraft.city)}" required></div></div><div class="receipt-total"><span>Valor total</span><strong data-receipt-total>${money(amount)}</strong></div><div data-receipt-rate-hint>${rateHint}</div><div class="actions"><button class="btn" type="submit" ${!selected.length || amount <= 0 ? "disabled" : ""}>${submitLabel}</button>${cancelBtn}</div></div><div><div class="shift-options-head"><h3>${escapeHTML(periodHeading)}</h3>${toggleAllBtn}</div><div class="shift-options">${shiftOptions}</div></div></div></form></section>${rosterSection}`;
   }
 
   function filteredReceipts() {
@@ -1326,9 +1401,35 @@
     render();
   }
 
+  function releaseDeletedReceipt(receipt) {
+    if (!receipt) return;
+    const releasedIds = new Set([
+      ...(Array.isArray(receipt.shiftIds) ? receipt.shiftIds : []),
+      ...(Array.isArray(receipt.shifts) ? receipt.shifts.map((shift) => shift?.id).filter(Boolean) : []),
+    ]);
+    selectedPrintIds = new Set([...selectedPrintIds].filter((id) => id !== receipt.id));
+    if (receiptDraft.checkedIds instanceof Set) {
+      releasedIds.forEach((id) => receiptDraft.checkedIds.delete(id));
+    }
+  }
+
+  function normalizeReceiptShifts(personId, shifts) {
+    const prefix = `${personId}|`;
+    const unique = new Map();
+    (Array.isArray(shifts) ? shifts : []).forEach((shift) => {
+      if (!shift?.id || !String(shift.id).startsWith(prefix)) return;
+      const date = String(shift.id).slice(prefix.length);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+      const type = shift.type === "D" || shift.type === "N" || shift.type === "DN" ? shift.type : "";
+      unique.set(shift.id, { id: shift.id, date, type, hours: roundHours(shift.hours) });
+    });
+    return [...unique.values()].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
   function updateReceiptRecord(existingReceipt, person, shifts, { reason, date, city }) {
-    const amount = roundMoney(shifts.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
-    if (!existingReceipt || !person || !shifts.length || amount <= 0) return null;
+    const normalizedShifts = normalizeReceiptShifts(person?.id, shifts);
+    const amount = roundMoney(normalizedShifts.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
+    if (!existingReceipt || !person || !normalizedShifts.length || amount <= 0) return null;
     const updated = {
       ...existingReceipt,
       personId: person.id,
@@ -1341,8 +1442,8 @@
       city,
       amount,
       amountWords: amountInWords(amount),
-      shiftIds: shifts.map((shift) => shift.id),
-      shifts,
+      shiftIds: normalizedShifts.map((shift) => shift.id),
+      shifts: normalizedShifts,
     };
     const index = store.receipts.findIndex((entry) => entry.id === existingReceipt.id);
     if (index >= 0) store.receipts[index] = updated;
@@ -1350,8 +1451,9 @@
   }
 
   function issueReceiptForPerson(person, shifts, { reason, date, city }) {
-    const amount = roundMoney(shifts.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
-    if (!person || !shifts.length || amount <= 0) return null;
+    const normalizedShifts = normalizeReceiptShifts(person?.id, shifts);
+    const amount = roundMoney(normalizedShifts.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
+    if (!person || !normalizedShifts.length || amount <= 0) return null;
     const receipt = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       number: store.nextReceiptNo,
@@ -1365,8 +1467,8 @@
       city,
       amount,
       amountWords: amountInWords(amount),
-      shiftIds: shifts.map((shift) => shift.id),
-      shifts,
+      shiftIds: normalizedShifts.map((shift) => shift.id),
+      shifts: normalizedShifts,
     };
     store.receipts.push(receipt);
     store.nextReceiptNo += 1;
@@ -1720,6 +1822,79 @@
       return;
     }
 
+    const selectMonthPersonBtn = event.target.closest("[data-select-month-person]");
+    if (selectMonthPersonBtn) {
+      receiptDraft.personId = selectMonthPersonBtn.dataset.selectMonthPerson;
+      receiptDraft.checkedIds = null;
+      receiptDraft.customReason = false;
+      const person = store.people.find((entry) => entry.id === receiptDraft.personId);
+      const available = person
+        ? shiftsForPeriod(person.id, selectedMonth, null).filter((shift) => !isReceiptIssued(shift.id))
+        : [];
+      receiptDraft.reason = buildDefaultReason(available, selectedMonth, null);
+      render();
+      document.querySelector("#receipt-form")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+
+    const emitMonthPersonBtn = event.target.closest("[data-emit-month-person]");
+    if (emitMonthPersonBtn) {
+      const person = store.people.find((entry) => entry.id === emitMonthPersonBtn.dataset.emitMonthPerson);
+      if (!person) return;
+      const pending = shiftsForPeriod(person.id, selectedMonth, null).filter((shift) => !isReceiptIssued(shift.id));
+      const date = receiptDraft.date || localDateString();
+      const city = (receiptDraft.city || store.settings.city || "Pardinho").trim();
+      const reason = buildDefaultReason(pending, selectedMonth, null);
+      const receipt = issueReceiptForPerson(person, pending, { reason, date, city });
+      if (!receipt) {
+        notify(`Configure o valor de diária ou hora de ${person.name} na aba Equipe antes de emitir.`);
+        return;
+      }
+      receiptDraft.checkedIds = null;
+      receiptDraft.customReason = false;
+      if (saveStore()) {
+        selectedReceiptId = receipt.id;
+        selectedPrintIds.add(receipt.id);
+        render();
+        notify(`Recibo nº ${receipt.number} emitido para ${person.name}.`);
+      }
+      return;
+    }
+
+    const emitMonthAllBtn = event.target.closest("[data-emit-month-all]");
+    if (emitMonthAllBtn) {
+      const date = receiptDraft.date || localDateString();
+      const city = (receiptDraft.city || store.settings.city || "Pardinho").trim();
+      const candidates = store.people.map((person) => {
+        const pending = shiftsForPeriod(person.id, selectedMonth, null).filter((shift) => !isReceiptIssued(shift.id));
+        const amount = roundMoney(pending.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
+        return { person, pending, amount };
+      }).filter((item) => item.pending.length > 0 && item.amount > 0);
+
+      if (!candidates.length) {
+        notify("Nenhum funcionário com valor configurado possui diárias ou horas pendentes neste mês.");
+        return;
+      }
+      if (!window.confirm(`Emitir ${candidates.length} recibo(s) para todos os funcionários com diárias/horas pendentes em ${monthLabel()}?`)) return;
+
+      const created = [];
+      candidates.forEach(({ person, pending }) => {
+        const reason = buildDefaultReason(pending, selectedMonth, null);
+        const receipt = issueReceiptForPerson(person, pending, { reason, date, city });
+        if (receipt) created.push(receipt);
+      });
+
+      if (created.length && saveStore()) {
+        selectedReceiptId = created[0].id;
+        created.forEach((receipt) => selectedPrintIds.add(receipt.id));
+        receiptDraft.checkedIds = null;
+        receiptDraft.customReason = false;
+        render();
+        notify(`${created.length} recibo(s) emitido(s) para ${monthLabel()}.`);
+      }
+      return;
+    }
+
     const selectWeekPersonBtn = event.target.closest("[data-select-week-person]");
     if (selectWeekPersonBtn) {
       receiptDraft.personId = selectWeekPersonBtn.dataset.selectWeekPerson;
@@ -1948,6 +2123,7 @@
       const receipt = store.receipts.find((entry) => entry.id === deleteReceiptBtn.dataset.deleteReceipt);
       if (!receipt) return;
       if (!window.confirm(`Excluir o Recibo nº ${receipt.number} de ${receipt.personName}? As diárias incluídas voltarão a ficar disponíveis na Escala e em Recibos.`)) return;
+      releaseDeletedReceipt(receipt);
       store.receipts = store.receipts.filter((entry) => entry.id !== receipt.id);
       if (selectedReceiptId === receipt.id) selectedReceiptId = "";
       if (editingReceiptId === receipt.id) editingReceiptId = "";
