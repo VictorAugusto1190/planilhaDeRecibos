@@ -235,8 +235,8 @@
         const date = String(id).includes("|") ? String(id).split("|").slice(1).join("|") : String(saved?.date || "");
         const rawType = saved?.type || shifts[id] || "";
         const type = rawType === "D" || rawType === "N" || rawType === "DN" ? rawType : "";
-        const hours = roundHours(saved?.hours > 0 ? saved.hours : (hours[id] || 0));
-        return { id, date, type, hours };
+        const shiftHours = roundHours(saved?.hours > 0 ? saved.hours : (hours[id] || 0));
+        return { id, date, type, hours: shiftHours };
       }).filter((shift) => /^\d{4}-\d{2}-\d{2}$/.test(shift.date));
       const savedAmount = roundMoney(receipt.amount || 0);
       return {
@@ -810,12 +810,8 @@
         ? shortDateLabel(shift.date)
         : String(Number(shift.date.slice(-2)));
       const h = roundHours(shift.hours);
-      if (shift.type === "DN" && h > 0) return `${label} (dobra +${formatHoursShort(h)})`;
-      if (shift.type === "DN") return `${label} (dobra)`;
-      if (shift.type === "D" || shift.type === "N") return `${label} (${shiftShortLabel(shift.type, h)})`;
-      if (shift.type && h > 0) return `${label} (+${formatHoursShort(h)})`;
-      if (!shift.type && h > 0) return `${label} (${formatHoursShort(h)})`;
-      return label;
+      const token = shiftToken(shift.type, h);
+      return token ? `${label} (${token})` : label;
     });
     if (distinctMonths.size === 1) {
       const onlyMonth = [...distinctMonths][0];
@@ -1083,7 +1079,7 @@
     const chosen = records.find((receipt) => receipt.id === selectedReceiptId) || records[0];
     if (!chosen) return "";
     const shifts = chosen.shifts || [];
-    const shiftSummary = shifts.map((shift) => `${dateLabel(shift.date)} (${shiftShortLabel(shift.type, shift.hours || 0)})`).join(", ");
+    const shiftSummary = shifts.map((shift) => `${dateLabel(shift.date)} (${shiftToken(shift.type, shift.hours || 0)})`).join(", ");
     const itemsLabel = receiptItemsLabel(shifts);
     const personSignature = `${chosen.personName}${chosen.role ? ` · ${chosen.role}` : ""}${chosen.document ? ` · ${chosen.document}` : ""}`;
     return `<section class="card section"><div class="section-head"><div><h2>Prévia do Recibo nº ${chosen.number}</h2><p>${escapeHTML(chosen.personName)}${chosen.role ? ` · ${escapeHTML(chosen.role)}` : ""}</p></div><div class="actions"><button class="btn outline" type="button" data-edit-receipt="${escapeHTML(chosen.id)}">Voltar e editar</button><button class="btn secondary" data-print-receipt="${escapeHTML(chosen.id)}">Imprimir recibo / PDF</button><button class="btn danger" data-delete-receipt="${escapeHTML(chosen.id)}">Excluir recibo</button></div></div><div class="receipt-preview"><div class="receipt-preview-head"><div class="receipt-box-group"><strong>RECIBO Nº</strong><span class="receipt-gray-box">${chosen.number}</span></div><div class="receipt-box-group"><strong>VALOR</strong><span class="receipt-gray-box">${money(chosen.amount)}</span></div></div><div class="receipt-line-row"><span>Recebi(emos) de</span><span class="receipt-underline">${escapeHTML(chosen.payer || "")}</span></div><div class="receipt-line-row"><span>O valor de</span><span class="receipt-underline">${escapeHTML(chosen.amountWords.toLocaleUpperCase("pt-BR"))}</span></div><div class="receipt-line-row"><span>Correspondente a</span><span class="receipt-underline">${escapeHTML(chosen.reason)}</span></div><p style="margin:8px 0"><strong>e para clareza firmo(amos) o presente.</strong></p><p class="helper" style="margin:4px 0">${itemsLabel} (${chosen.shiftIds.length}): ${escapeHTML(shiftSummary)}</p><div class="receipt-date-right">${escapeHTML(chosen.city)}, ${escapeHTML(longDateLabel(chosen.date))}</div><div class="receipt-line-row"><span>Nome / Função</span><span class="receipt-underline">${escapeHTML(personSignature)}</span></div><div class="receipt-line-row"><span>Assinatura</span><span class="receipt-underline" style="border-bottom-style:dotted"></span></div></div></section>`;
@@ -1226,7 +1222,7 @@
   function receiptMarkup(receipt) {
     const shifts = receipt.shifts || [];
     const shiftText = shifts
-      .map((shift) => `${dateLabel(shift.date)} (${shiftShortLabel(shift.type, shift.hours || 0)})`)
+      .map((shift) => `${dateLabel(shift.date)} (${shiftToken(shift.type, shift.hours || 0)})`)
       .join(", ");
     const itemsLabel = receiptItemsLabel(shifts);
     const personSignature = `${receipt.personName}${receipt.role ? ` · ${receipt.role}` : ""}${receipt.document ? ` · ${receipt.document}` : ""}`;
