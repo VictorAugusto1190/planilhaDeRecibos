@@ -1111,7 +1111,7 @@
       : "";
 
     const filterButtons = store.receipts.length
-      ? `<div class="actions"><button class="btn ${receiptHistoryFilter === "period" ? "secondary" : "outline"} small" type="button" data-receipt-filter="period">${week ? `Semana ${week.index}` : "Mês atual"}</button><button class="btn ${receiptHistoryFilter === "month" ? "secondary" : "outline"} small" type="button" data-receipt-filter="month">Mês inteiro</button><button class="btn ${receiptHistoryFilter === "all" ? "secondary" : "outline"} small" type="button" data-receipt-filter="all">Todos</button></div>`
+      ? `<div class="actions"><button class="btn ${receiptHistoryFilter === "period" ? "secondary" : "outline"} small" type="button" data-receipt-filter="period">${week ? `Semana ${week.index}` : "Mês atual"}</button><button class="btn ${receiptHistoryFilter === "month" ? "secondary" : "outline"} small" type="button" data-receipt-filter="month">Mês inteiro</button><button class="btn ${receiptHistoryFilter === "all" ? "secondary" : "outline"} small" type="button" data-receipt-filter="all">Todos</button><button class="btn danger small" type="button" data-delete-all-receipts>Excluir todos</button></div>`
       : "";
 
     return `${pageHeader("Recibos", "Emita comprovantes semanais (segunda a domingo) ou mensais e imprima até 4 por folha A4.", `${monthPicker()}${periodSelect(receiptWeek, "data-receipt-week")}<button class="btn outline" data-print="all-receipts" ${records.length ? "" : "disabled"}>Imprimir todos (${records.length})</button>`)}${receiptForm()}<div data-receipt-preview-box>${receiptPreviewMarkup(records)}</div><section class="card section"><div class="section-head"><div><h2>Recibos emitidos · ${escapeHTML(filterTitle)}</h2><p>Marque os recibos desejados e clique em Imprimir selecionados para colocar até 4 na mesma folha sulfite.</p></div>${filterButtons}</div>${selectionBar}${history}</section>`;
@@ -2133,6 +2133,26 @@
       if (saveStore()) {
         render();
         notify(`Recibo nº ${receipt.number} excluído. Diárias liberadas.`);
+      }
+      return;
+    }
+
+    const deleteAllReceiptsBtn = event.target.closest("[data-delete-all-receipts]");
+    if (deleteAllReceiptsBtn) {
+      const count = store.receipts.length;
+      if (!count) return;
+      if (!window.confirm(`Excluir todos os ${count} recibo(s) emitidos? Todas as diárias e horas incluídas voltarão a ficar disponíveis para reemitir.`)) return;
+      store.receipts.forEach((receipt) => releaseDeletedReceipt(receipt));
+      store.receipts = [];
+      selectedReceiptId = "";
+      editingReceiptId = "";
+      selectedPrintIds.clear();
+      receiptDraft.checkedIds = null;
+      receiptDraft.customReason = false;
+      receiptDraft.weekKey = "";
+      if (saveStore()) {
+        render();
+        notify(`${count} recibo(s) excluído(s). Diárias e horas liberadas.`);
       }
       return;
     }
