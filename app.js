@@ -1067,22 +1067,11 @@
     return records;
   }
 
-  function receiptItemsLabel(shifts = []) {
-    const hasDiaria = shifts.some((shift) => shift.type === "D" || shift.type === "N" || shift.type === "DN");
-    const hasHours = shifts.some((shift) => roundHours(shift.hours) > 0);
-    if (hasDiaria && hasHours) return "Diárias/horas incluídas";
-    if (hasHours) return "Horas incluídas";
-    return "Diárias incluídas";
-  }
-
   function receiptPreviewMarkup(records) {
     const chosen = records.find((receipt) => receipt.id === selectedReceiptId) || records[0];
     if (!chosen) return "";
-    const shifts = chosen.shifts || [];
-    const shiftSummary = shifts.map((shift) => `${dateLabel(shift.date)} (${shiftToken(shift.type, shift.hours || 0)})`).join(", ");
-    const itemsLabel = receiptItemsLabel(shifts);
     const personSignature = `${chosen.personName}${chosen.role ? ` · ${chosen.role}` : ""}${chosen.document ? ` · ${chosen.document}` : ""}`;
-    return `<section class="card section"><div class="section-head"><div><h2>Prévia do Recibo nº ${chosen.number}</h2><p>${escapeHTML(chosen.personName)}${chosen.role ? ` · ${escapeHTML(chosen.role)}` : ""}</p></div><div class="actions"><button class="btn outline" type="button" data-edit-receipt="${escapeHTML(chosen.id)}">Voltar e editar</button><button class="btn secondary" data-print-receipt="${escapeHTML(chosen.id)}">Imprimir recibo / PDF</button><button class="btn danger" data-delete-receipt="${escapeHTML(chosen.id)}">Excluir recibo</button></div></div><div class="receipt-preview"><div class="receipt-preview-head"><div class="receipt-box-group"><strong>RECIBO Nº</strong><span class="receipt-gray-box">${chosen.number}</span></div><div class="receipt-box-group"><strong>VALOR</strong><span class="receipt-gray-box">${money(chosen.amount)}</span></div></div><div class="receipt-line-row"><span>Recebi(emos) de</span><span class="receipt-underline">${escapeHTML(chosen.payer || "")}</span></div><div class="receipt-line-row"><span>O valor de</span><span class="receipt-underline">${escapeHTML(chosen.amountWords.toLocaleUpperCase("pt-BR"))}</span></div><div class="receipt-line-row"><span>Correspondente a</span><span class="receipt-underline">${escapeHTML(chosen.reason)}</span></div><p style="margin:8px 0"><strong>e para clareza firmo(amos) o presente.</strong></p><p class="helper" style="margin:4px 0">${itemsLabel} (${chosen.shiftIds.length}): ${escapeHTML(shiftSummary)}</p><div class="receipt-date-right">${escapeHTML(chosen.city)}, ${escapeHTML(longDateLabel(chosen.date))}</div><div class="receipt-line-row"><span>Nome / Função</span><span class="receipt-underline">${escapeHTML(personSignature)}</span></div><div class="receipt-line-row"><span>Assinatura</span><span class="receipt-underline" style="border-bottom-style:dotted"></span></div></div></section>`;
+    return `<section class="card section"><div class="section-head"><div><h2>Prévia do Recibo nº ${chosen.number}</h2><p>${escapeHTML(chosen.personName)}${chosen.role ? ` · ${escapeHTML(chosen.role)}` : ""}</p></div><div class="actions"><button class="btn outline" type="button" data-edit-receipt="${escapeHTML(chosen.id)}">Voltar e editar</button><button class="btn secondary" data-print-receipt="${escapeHTML(chosen.id)}">Imprimir recibo / PDF</button><button class="btn danger" data-delete-receipt="${escapeHTML(chosen.id)}">Excluir recibo</button></div></div><div class="receipt-preview"><div class="receipt-preview-head"><div class="receipt-box-group"><strong>RECIBO Nº</strong><span class="receipt-gray-box">${chosen.number}</span></div><div class="receipt-box-group"><strong>VALOR</strong><span class="receipt-gray-box">${money(chosen.amount)}</span></div></div><div class="receipt-line-row"><span>Recebi(emos) de</span><span class="receipt-underline">${escapeHTML(chosen.payer || "")}</span></div><div class="receipt-line-row"><span>O valor de</span><span class="receipt-underline">${escapeHTML(chosen.amountWords.toLocaleUpperCase("pt-BR"))}</span></div><div class="receipt-line-row"><span>Correspondente a</span><span class="receipt-underline receipt-multiline">${escapeHTML(chosen.reason)}</span></div><div class="receipt-date-right">${escapeHTML(chosen.city)}, ${escapeHTML(longDateLabel(chosen.date))}</div><div class="receipt-line-row"><span>Nome / Função</span><span class="receipt-underline">${escapeHTML(personSignature)}</span></div><div class="receipt-line-row"><span>Assinatura</span><span class="receipt-underline" style="border-bottom-style:dotted"></span></div></div></section>`;
   }
 
   function renderReceipts() {
@@ -1206,12 +1195,10 @@
       .receipt-box{background:#dcdedf;padding:1mm 4mm;min-width:23mm;text-align:center;font-size:13.5px;font-weight:bold;border-radius:3px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
       .receipt-row{display:flex;align-items:baseline;gap:6px;margin:1mm 0}
       .receipt-row-label{white-space:nowrap;font-weight:bold}
-      .receipt-line{flex:1;border-bottom:1px solid #222;padding:0 5px 1px;min-height:4mm;word-break:break-word}
+      .receipt-line{flex:1;min-width:0;border-bottom:1px solid #222;padding:0 5px 1px;min-height:4mm;word-break:break-word}
+      .receipt-line.multiline{border-bottom:0;line-height:4mm;background-image:linear-gradient(to bottom,transparent calc(4mm - 1px),#222 calc(4mm - 1px));background-size:100% 4mm;background-repeat:repeat-y}
       .receipt-line.dotted{border-bottom-style:dotted}
-      .receipt-meta-row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:1mm 0}
-      .receipt-declare{font-weight:bold;margin:0;white-space:nowrap}
       .receipt-right{text-align:right;font-weight:bold;margin:0;white-space:nowrap}
-      .receipt .small{font-size:8px;line-height:1.2;color:#444;margin:0.5mm 0}
       .report h1{font-size:21px;margin:0 0 5px}.report p{color:#444}.report table{width:100%;border-collapse:collapse;font-size:11px}.report th,.report td{padding:7px 8px;border:1px solid #ccc;text-align:left}.report th{background:#f0f2f0}.report td.num,.report th.num{text-align:right}.report .total{font-weight:bold}.report .metrics{display:flex;gap:12px;margin:14px 0}.report .metrics div{border:1px solid #ccc;padding:9px;flex:1}.report .metrics strong{display:block;font-size:15px;margin-top:4px}
       @media screen{body{padding:14px;background:#dfe4e1}.receipt-page{width:210mm;min-height:297mm;padding:8mm 10mm;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.12);margin:0 auto 16px}.report{max-width:190mm;margin:0 auto;background:#fff;padding:16px;border-radius:8px}}
       @media print{body{background:#fff;padding:0}.print-toolbar{display:none}.receipt-page{width:190mm;min-height:0;padding:0;margin:0;box-shadow:none}.report{break-after:page}}
@@ -1220,13 +1207,8 @@
   }
 
   function receiptMarkup(receipt) {
-    const shifts = receipt.shifts || [];
-    const shiftText = shifts
-      .map((shift) => `${dateLabel(shift.date)} (${shiftToken(shift.type, shift.hours || 0)})`)
-      .join(", ");
-    const itemsLabel = receiptItemsLabel(shifts);
     const personSignature = `${receipt.personName}${receipt.role ? ` · ${receipt.role}` : ""}${receipt.document ? ` · ${receipt.document}` : ""}`;
-    return `<article class="receipt"><div class="receipt-head"><div class="receipt-head-group"><span class="receipt-head-label">RECIBO Nº</span><span class="receipt-box">${receipt.number}</span></div><div class="receipt-head-group"><span class="receipt-head-label">VALOR</span><span class="receipt-box">${escapeHTML(money(receipt.amount))}</span></div></div><div class="receipt-row"><span class="receipt-row-label">Recebi(emos) de</span><span class="receipt-line">${escapeHTML(receipt.payer || "")}</span></div><div class="receipt-row"><span class="receipt-row-label">O valor de</span><span class="receipt-line">${escapeHTML(receipt.amountWords.toLocaleUpperCase("pt-BR"))}</span></div><div class="receipt-row"><span class="receipt-row-label">Correspondente a</span><span class="receipt-line">${escapeHTML(receipt.reason)}</span></div><p class="small">${itemsLabel}: ${escapeHTML(shiftText)}</p><div class="receipt-meta-row"><p class="receipt-declare">e para clareza firmo(amos) o presente.</p><p class="receipt-right">${escapeHTML(receipt.city)}, ${escapeHTML(longDateLabel(receipt.date))}</p></div><div class="receipt-row"><span class="receipt-row-label">Nome / Função</span><span class="receipt-line">${escapeHTML(personSignature)}</span></div><div class="receipt-row"><span class="receipt-row-label">Assinatura</span><span class="receipt-line dotted"></span></div></article>`;
+    return `<article class="receipt"><div class="receipt-head"><div class="receipt-head-group"><span class="receipt-head-label">RECIBO Nº</span><span class="receipt-box">${receipt.number}</span></div><div class="receipt-head-group"><span class="receipt-head-label">VALOR</span><span class="receipt-box">${escapeHTML(money(receipt.amount))}</span></div></div><div class="receipt-row"><span class="receipt-row-label">Recebi(emos) de</span><span class="receipt-line">${escapeHTML(receipt.payer || "")}</span></div><div class="receipt-row"><span class="receipt-row-label">O valor de</span><span class="receipt-line">${escapeHTML(receipt.amountWords.toLocaleUpperCase("pt-BR"))}</span></div><div class="receipt-row"><span class="receipt-row-label">Correspondente a</span><span class="receipt-line multiline">${escapeHTML(receipt.reason)}</span></div><p class="receipt-right">${escapeHTML(receipt.city)}, ${escapeHTML(longDateLabel(receipt.date))}</p><div class="receipt-row"><span class="receipt-row-label">Nome / Função</span><span class="receipt-line">${escapeHTML(personSignature)}</span></div><div class="receipt-row"><span class="receipt-row-label">Assinatura</span><span class="receipt-line dotted"></span></div></article>`;
   }
 
   function receiptPagesMarkup(records) {
