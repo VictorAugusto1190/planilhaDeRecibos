@@ -341,6 +341,16 @@ h3 {
   font-variant-numeric: tabular-nums;
 }
 
+.password-field-row {
+  display: flex;
+  gap: 8px;
+}
+
+.password-field-row input {
+  flex: 1;
+  min-width: 0;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(120px, 1fr));

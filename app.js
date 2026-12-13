@@ -3,6 +3,7 @@
 (() => {
   const STORAGE_KEY = "planilhaDeRecibos_v1";
   const DEFAULT_PAYER = "ANDRIEA CLEMENTE DA SILA SEVERINI";
+  const COMPANY_PASSWORD_HASH = "6738f337ce834bd99676ee7f396a0e3cfed44ce303589095aff72c63f12c792c";
   const LEGACY_LUCAS_SEED_SHIFT = "seed-24|2026-11-30";
   const LUCAS_SEED_SHIFT = "seed-19|2026-11-30";
   const app = document.querySelector("#app");
@@ -312,6 +313,29 @@
       return true;
     } catch (error) {
       notify("Falha ao salvar. Verifique o espaço disponível no navegador.");
+      return false;
+    }
+  }
+
+  async function verifyCompanyPassword(password) {
+    const encodedPassword = new TextEncoder().encode(password);
+    const digest = await window.crypto.subtle.digest("SHA-256", encodedPassword);
+    const hash = [...new Uint8Array(digest)]
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+    return hash === COMPANY_PASSWORD_HASH;
+  }
+
+  async function requestCompanyNameAuthorization(nextPayer) {
+    if (nextPayer === store.settings.payer) return true;
+    const password = window.prompt("Digite a senha para alterar o nome da empresa:");
+    if (password === null) return false;
+    try {
+      const authorized = await verifyCompanyPassword(password);
+      if (!authorized) notify("Senha incorreta. A alteração do nome da empresa foi cancelada.");
+      return authorized;
+    } catch (error) {
+      notify("Não foi possível verificar a senha neste navegador.");
       return false;
     }
   }
@@ -1124,7 +1148,7 @@
   }
 
   function renderSettings() {
-    return `${pageHeader("Configurações", "Dados usados nos recibos, numeração e backup do sistema.")}<section class="card section"><h2>Dados de pagamento e numeração</h2><form id="settings-form"><div class="form-grid"><div class="field wide"><label for="payer">Quem está pagando / empresa</label><input id="payer" name="payer" value="${escapeHTML(store.settings.payer)}" placeholder="Nome da empresa ou responsável"></div><div class="field"><label for="city">Cidade padrão</label><input id="city" name="city" value="${escapeHTML(store.settings.city)}" required></div><div class="field"><label for="next-receipt-no">Próximo nº do recibo</label><input id="next-receipt-no" name="nextReceiptNo" type="number" min="1" step="1" value="${store.nextReceiptNo}" required></div></div><button class="btn" type="submit">Salvar configurações</button></form><div class="hint-box">Os dados ficam salvos localmente neste navegador. Para gerar um PDF, use os botões de impressão e escolha “Salvar como PDF” na janela de impressão.</div></section><section class="card section"><div class="section-head"><div><h2>Backup e restauração</h2><p>Exporte um arquivo JSON para guardar cópia de segurança ou transferir para outro computador.</p></div></div><div class="actions"><button class="btn secondary" type="button" data-export-backup>Exportar backup (JSON)</button><label class="btn outline" style="margin:0">Importar backup (JSON)<input type="file" accept=".json,application/json" data-import-backup hidden></label><button class="btn danger" type="button" data-reset-store>Restaurar dados iniciais</button></div></section>`;
+    return `${pageHeader("Configurações", "Dados usados nos recibos, numeração e backup do sistema.")}<section class="card section"><h2>Dados de pagamento e numeração</h2><form id="settings-form"><div class="form-grid"><div class="field wide"><label for="payer">Quem está pagando / empresa</label><input id="payer" name="payer" value="${escapeHTML(store.settings.payer)}" placeholder="Nome da empresa ou responsável"></div><div class="field wide"><label for="company-password">Senha para alterar o nome da empresa</label><div class="password-field-row"><input id="company-password" name="companyPassword" type="password" autocomplete="off" aria-label="Senha para alterar o nome da empresa"><button class="btn outline" type="button" data-toggle-company-password aria-pressed="false">Ver senha</button></div></div><div class="field"><label for="city">Cidade padrão</label><input id="city" name="city" value="${escapeHTML(store.settings.city)}" required></div><div class="field"><label for="next-receipt-no">Próximo nº do recibo</label><input id="next-receipt-no" name="nextReceiptNo" type="number" min="1" step="1" value="${store.nextReceiptNo}" required></div></div><button class="btn" type="submit">Salvar configurações</button></form><div class="hint-box">Os dados ficam salvos localmente neste navegador. Para gerar um PDF, use os botões de impressão e escolha “Salvar como PDF” na janela de impressão.</div></section><section class="card section"><div class="section-head"><div><h2>Backup e restauração</h2><p>Exporte um arquivo JSON para guardar cópia de segurança ou transferir para outro computador.</p></div></div><div class="actions"><button class="btn secondary" type="button" data-export-backup>Exportar backup (JSON)</button><label class="btn outline" style="margin:0">Importar backup (JSON)<input type="file" accept=".json,application/json" data-import-backup hidden></label><button class="btn danger" type="button" data-reset-store>Restaurar dados iniciais</button></div></section>`;
   }
 
   function integerWords(number) {
@@ -1700,7 +1724,19 @@
     }
   });
 
-  document.addEventListener("click", (event) => {
+  document.addEventListener("click", async (event) => {
+    const toggleCompanyPasswordBtn = event.target.closest("[data-toggle-company-password]");
+    if (toggleCompanyPasswordBtn) {
+      const passwordInput = document.querySelector("#company-password");
+      if (passwordInput) {
+        const showPassword = passwordInput.type === "password";
+        passwordInput.type = showPassword ? "text" : "password";
+        toggleCompanyPasswordBtn.textContent = showPassword ? "Ocultar senha" : "Ver senha";
+        toggleCompanyPasswordBtn.setAttribute("aria-pressed", String(showPassword));
+      }
+      return;
+    }
+
     if (cellPopoverState) {
       const pop = document.querySelector("#cell-popover");
       const closeBtn = event.target.closest("[data-pop-close]");
@@ -2193,7 +2229,9 @@
     const resetBtn = event.target.closest("[data-reset-store]");
     if (resetBtn) {
       if (!window.confirm("Restaurar os dados iniciais de novembro de 2026? Isso apagará funcionários adicionados, valores e recibos atuais neste navegador.")) return;
-      store = emptyStore();
+      const initialStore = emptyStore();
+      if (!(await requestCompanyNameAuthorization(initialStore.settings.payer))) return;
+      store = initialStore;
       selectedMonth = "2026-11";
       summaryWeek = "all";
       receiptWeek = "1";
@@ -2237,7 +2275,7 @@
     }
   });
 
-  document.addEventListener("change", (event) => {
+  document.addEventListener("change", async (event) => {
     if (event.target.matches("[data-month]")) {
       if (!/^\d{4}-\d{2}$/.test(event.target.value)) return;
       selectedMonth = event.target.value;
@@ -2290,7 +2328,7 @@
       event.target.value = "";
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = () => {
+      reader.onload = async () => {
         try {
           const parsed = JSON.parse(String(reader.result || ""));
           if (!parsed || !Array.isArray(parsed.people) || !parsed.shifts || typeof parsed.shifts !== "object" || !Array.isArray(parsed.receipts)) {
@@ -2298,7 +2336,9 @@
             return;
           }
           if (!window.confirm("Importar este backup? Os dados atuais neste navegador serão substituídos.")) return;
-          store = sanitizeStore(parsed);
+          const importedStore = sanitizeStore(parsed);
+          if (!(await requestCompanyNameAuthorization(importedStore.settings.payer))) return;
+          store = importedStore;
           selectedReceiptId = "";
           editingReceiptId = "";
           receiptDraft = { personId: "", month: "", weekKey: "", checkedIds: null, reason: "", customReason: false, date: "", city: "" };
@@ -2314,7 +2354,7 @@
     }
   });
 
-  document.addEventListener("submit", (event) => {
+  document.addEventListener("submit", async (event) => {
     if (event.target.matches("#team-rates-form")) {
       event.preventDefault();
       const data = new FormData(event.target);
@@ -2379,10 +2419,27 @@
         notify("Informe a cidade padrão e um número de recibo válido.");
         return;
       }
-      store.settings = { ...store.settings, payer, city };
+      let payerToSave = store.settings.payer;
+      let payerChangeRejected = false;
+      if (payer !== store.settings.payer) {
+        const password = String(data.get("companyPassword") || "");
+        try {
+          if (await verifyCompanyPassword(password)) payerToSave = payer;
+          else payerChangeRejected = true;
+        } catch (error) {
+          notify("Não foi possível verificar a senha neste navegador.");
+          return;
+        }
+      }
+      store.settings = { ...store.settings, payer: payerToSave, city };
       store.nextReceiptNo = nextReceiptNo;
       receiptDraft.city = city;
-      if (saveStore()) notify("Configurações salvas.");
+      if (saveStore()) {
+        render();
+        notify(payerChangeRejected
+          ? "Senha incorreta. O nome da empresa não foi alterado; as demais configurações foram salvas."
+          : "Configurações salvas.");
+      }
     }
 
     if (event.target.matches("#receipt-form")) {

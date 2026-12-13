@@ -33,7 +33,11 @@ COMO USAR
    escolha a impressora ou “Salvar como PDF”.
 6. Em Configurações, informe o nome da empresa/pagador, a cidade padrão,
    a numeração do próximo recibo e use Exportar / Importar backup (JSON) para
-   manter cópias de segurança.
+   manter cópias de segurança. Alterar o nome da empresa exige a senha definida
+   pelo administrador.
 
 Os dados ficam salvos no armazenamento local do navegador neste computador.
 Faça backups em JSON regularmente em Configurações ou salve os recibos em PDF.
+Esta senha é uma barreira local, não uma autenticação forte: como o sistema roda
+no navegador, uma implantação comercial com proteção real precisa de autenticação
+no servidor.
