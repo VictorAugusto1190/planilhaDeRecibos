@@ -58,7 +58,8 @@
   let page = "escala";
   let selectedMonth = localMonthString();
   let summaryWeek = "all";
-  let receiptWeek = "1";
+  let receiptStartDate = "";
+  let receiptEndDate = "";
   let receiptHistoryFilter = "period";
   let selectedReceiptId = "";
   let editingReceiptId = "";
@@ -72,7 +73,7 @@
   let receiptDraft = {
     personId: "",
     month: "",
-    weekKey: "",
+    periodKey: "",
     checkedIds: null,
     reason: "",
     customReason: false,
@@ -693,6 +694,46 @@
     return `<select class="period-select" ${dataAttr} aria-label="Selecionar semana"><option value="all" ${resolved === "all" ? "selected" : ""}>Mês inteiro (${escapeHTML(monthLabel())})</option>${weeks.map((week) => `<option value="${week.key}" ${resolved === week.key ? "selected" : ""}>${escapeHTML(week.label)}</option>`).join("")}</select>`;
   }
 
+  function selectedReceiptPeriod() {
+    const monthStart = `${selectedMonth}-01`;
+    const monthEnd = `${selectedMonth}-${String(monthDays()).padStart(2, "0")}`;
+    const start = receiptStartDate.startsWith(`${selectedMonth}-`) ? receiptStartDate : monthStart;
+    const end = receiptEndDate.startsWith(`${selectedMonth}-`) ? receiptEndDate : monthEnd;
+    return { start, end, isMonth: start === monthStart && end === monthEnd };
+  }
+
+  function receiptPeriodLabel(period) {
+    return period.isMonth ? monthLabel() : `${dateLabel(period.start)} a ${dateLabel(period.end)}`;
+  }
+
+  function receiptShiftsForPeriod(personId, period = selectedReceiptPeriod(), includeEditingReceipt = false) {
+    const shifts = shiftsForPeriod(personId, selectedMonth, null)
+      .filter((shift) => shift.date >= period.start && shift.date <= period.end);
+    if (!includeEditingReceipt) return shifts;
+
+    const editingReceipt = findEditingReceipt();
+    if (!editingReceipt || editingReceipt.personId !== personId) return shifts;
+    const existingIds = new Set(shifts.map((shift) => shift.id));
+    const retained = normalizeReceiptShifts(personId, editingReceipt.shifts)
+      .filter((shift) => !existingIds.has(shift.id) && !isReceiptIssued(shift.id));
+    return [...shifts, ...retained].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function receiptPeriodControls() {
+    const period = selectedReceiptPeriod();
+    const monthStart = `${selectedMonth}-01`;
+    const monthEnd = `${selectedMonth}-${String(monthDays()).padStart(2, "0")}`;
+    const readyToBatch = store.people.filter((person) => {
+      const pending = receiptShiftsForPeriod(person.id, period).filter((shift) => !isReceiptIssued(shift.id));
+      const amount = roundMoney(pending.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
+      return pending.length > 0 && amount > 0;
+    }).length;
+    const batchButton = readyToBatch
+      ? `<button class="btn secondary" type="button" data-emit-period-all>Emitir recibos para todos (${readyToBatch})</button>`
+      : "";
+    return `<section class="receipt-period-controls" aria-label="Período dos recibos"><div class="receipt-period-fields"><div class="field"><label for="receipt-period-start">Data inicial</label><input id="receipt-period-start" type="date" data-receipt-start min="${monthStart}" max="${period.end}" value="${period.start}"></div><div class="field"><label for="receipt-period-end">Data final</label><input id="receipt-period-end" type="date" data-receipt-end min="${period.start}" max="${monthEnd}" value="${period.end}"></div></div><button class="btn ${period.isMonth ? "secondary" : "outline"}" type="button" data-receipt-month>Mês inteiro</button><span class="helper">${escapeHTML(receiptPeriodLabel(period))}. O intervalo será aplicado a todos; a data do recibo preenchida abaixo também será usada para todos na emissão em lote.</span>${batchButton}</section>`;
+  }
+
   function scheduleCellAriaLabel(personName, date, type, hours, billedReceipt) {
     const base = `${personName}, ${dateLabel(date)}, ${shiftTypeLabel(type, hours)}`;
     return billedReceipt ? `${base} (bloqueado, Recibo nº ${billedReceipt.number})` : base;
@@ -847,28 +888,28 @@
     return `${prefix}, dias: ${dayTokens.join(", ")}`;
   }
 
-  function firstAvailablePersonInPeriod(month, week) {
+  function firstAvailablePersonInPeriod(period) {
     return store.people.find((person) => (
-      shiftsForPeriod(person.id, month, week).some((shift) => !isReceiptIssued(shift.id))
+      receiptShiftsForPeriod(person.id, period).some((shift) => !isReceiptIssued(shift.id))
     )) || store.people[0] || null;
   }
 
   function ensureReceiptDraft() {
-    const week = resolveWeek(receiptWeek);
-    const activeWeekKey = week ? week.key : "all";
+    const period = selectedReceiptPeriod();
+    const activePeriodKey = `${period.start}|${period.end}`;
     const editing = findEditingReceipt();
 
     if (editing) {
       receiptDraft.personId = editing.personId;
       receiptDraft.month = selectedMonth;
-      receiptDraft.weekKey = activeWeekKey;
+      receiptDraft.periodKey = activePeriodKey;
       const person = store.people.find((entry) => entry.id === editing.personId) || null;
       if (!receiptDraft.customReason) {
-        const available = person ? shiftsForPeriod(person.id, selectedMonth, week).filter((shift) => !isReceiptIssued(shift.id)) : [];
+        const available = person ? receiptShiftsForPeriod(person.id, period, true).filter((shift) => !isReceiptIssued(shift.id)) : [];
         const selected = receiptDraft.checkedIds === null
           ? available
           : available.filter((shift) => receiptDraft.checkedIds.has(shift.id));
-        receiptDraft.reason = buildDefaultReason(selected, selectedMonth, week);
+        receiptDraft.reason = buildDefaultReason(selected, selectedMonth);
       }
       if (!receiptDraft.date) receiptDraft.date = editing.date || localDateString();
       if (!receiptDraft.city) receiptDraft.city = editing.city || store.settings.city || "Pardinho";
@@ -876,23 +917,23 @@
     }
 
     const monthChanged = receiptDraft.month !== selectedMonth;
-    const weekChanged = receiptDraft.weekKey !== activeWeekKey;
+    const periodChanged = receiptDraft.periodKey !== activePeriodKey;
     let person = store.people.find((entry) => entry.id === receiptDraft.personId) || null;
 
-    if (!person || monthChanged || weekChanged) {
+    if (!person || monthChanged || periodChanged) {
       const currentHasPending = person
-        ? shiftsForPeriod(person.id, selectedMonth, week).some((shift) => !isReceiptIssued(shift.id))
+        ? receiptShiftsForPeriod(person.id, period).some((shift) => !isReceiptIssued(shift.id))
         : false;
       if (!person || !currentHasPending) {
-        person = firstAvailablePersonInPeriod(selectedMonth, week);
+        person = firstAvailablePersonInPeriod(period);
       }
       receiptDraft.personId = person ? person.id : "";
       receiptDraft.month = selectedMonth;
-      receiptDraft.weekKey = activeWeekKey;
+      receiptDraft.periodKey = activePeriodKey;
       receiptDraft.checkedIds = null;
       receiptDraft.customReason = false;
-      const available = person ? shiftsForPeriod(person.id, selectedMonth, week).filter((shift) => !isReceiptIssued(shift.id)) : [];
-      receiptDraft.reason = buildDefaultReason(available, selectedMonth, week);
+      const available = person ? receiptShiftsForPeriod(person.id, period).filter((shift) => !isReceiptIssued(shift.id)) : [];
+      receiptDraft.reason = buildDefaultReason(available, selectedMonth);
     }
 
     if (!receiptDraft.date) receiptDraft.date = localDateString();
@@ -902,63 +943,20 @@
   }
 
   function getSelectedReceiptShifts(person) {
-    if (!person) return { available: [], selected: [], week: resolveWeek(receiptWeek) };
-    const week = resolveWeek(receiptWeek);
-    const available = shiftsForPeriod(person.id, selectedMonth, week).filter((shift) => !isReceiptIssued(shift.id));
+    const period = selectedReceiptPeriod();
+    if (!person) return { available: [], selected: [], period };
+    const available = receiptShiftsForPeriod(person.id, period, Boolean(findEditingReceipt())).filter((shift) => !isReceiptIssued(shift.id));
     if (receiptDraft.checkedIds === null) {
-      return { available, selected: available, week };
+      return { available, selected: available, period };
     }
     const selected = available.filter((shift) => receiptDraft.checkedIds.has(shift.id));
-    return { available, selected, week };
+    return { available, selected, period };
   }
 
-  function weeklyRosterSection(week) {
-    if (!week || !store.people.length) return "";
-    const entries = store.people.map((person) => {
-      const all = shiftsForPeriod(person.id, selectedMonth, week);
-      if (!all.length) return null;
-      const pending = all.filter((shift) => !isReceiptIssued(shift.id));
-      const issuedNumbers = [...new Set(all.map((shift) => receiptForShift(shift.id)?.number).filter(Boolean))];
-      const pendingAmount = roundMoney(pending.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
-      const totalAmount = roundMoney(all.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
-      return { person, all, pending, issuedNumbers, pendingAmount, totalAmount };
-    }).filter(Boolean);
-
-    const readyToBatch = entries.filter((entry) => entry.pending.length > 0 && entry.pendingAmount > 0);
-    const batchButton = readyToBatch.length
-      ? `<button class="btn secondary small" type="button" data-emit-week-all>Emitir todos pendentes da semana (${readyToBatch.length})</button>`
-      : "";
-
-    const body = entries.length
-      ? `<div class="weekly-queue">${entries.map(({ person, all, pending, issuedNumbers, pendingAmount, totalAmount }) => {
-        const dayText = all.map((shift) => {
-          const d = Number(shift.date.slice(-2));
-          const h = roundHours(shift.hours);
-          if (shift.type === "DN" && h > 0) return `${d} (DN+${formatHoursShort(h)})`;
-          if (shift.type === "DN") return `${d} (DN)`;
-          if (shift.type === "D" || shift.type === "N") return `${d} (${shiftShortLabel(shift.type, h)})`;
-          if (shift.type && h > 0) return `${d} (+${formatHoursShort(h)})`;
-          if (!shift.type && h > 0) return `${d} (${formatHoursShort(h)})`;
-          return String(d);
-        }).join(", ");
-        const isActive = person.id === receiptDraft.personId;
-        const badge = pending.length
-          ? `<span class="status-pill">${pending.length} pendente(s)</span>`
-          : `<span class="status-pill paid">Emitido nº ${issuedNumbers.join(", ")}</span>`;
-        const actions = pending.length
-          ? `<div class="actions"><button class="btn outline small" type="button" data-select-week-person="${escapeHTML(person.id)}">Selecionar</button><button class="btn small" type="button" data-emit-week-person="${escapeHTML(person.id)}" ${pendingAmount <= 0 ? "disabled" : ""}>Emitir ${money(pendingAmount)}</button></div>`
-          : "";
-        return `<div class="weekly-card ${isActive ? "active" : ""}"><div class="weekly-card-top"><div><strong>${escapeHTML(person.name)}</strong><div class="weekly-card-meta">${escapeHTML(person.role || "Sem função")} · Dias: ${escapeHTML(dayText)}</div></div>${badge}</div><div class="weekly-card-top"><strong>${money(pending.length ? pendingAmount : totalAmount)}</strong>${actions}</div></div>`;
-      }).join("")}</div>`
-      : `<div class="empty">Nenhum funcionário tem diárias marcadas na ${escapeHTML(week.label)}.</div>`;
-
-    return `<section class="card section"><div class="section-head"><div><h2>Equipe na ${escapeHTML(week.label)}</h2><p>Veja quem trabalhou nesta semana (segunda a domingo) e selecione ou emita o recibo direto.</p></div>${batchButton}</div>${body}</section>`;
-  }
-
-  function monthlyRosterSection() {
+  function periodRosterSection(period) {
     if (!store.people.length) return "";
     const entries = store.people.map((person) => {
-      const all = shiftsForPeriod(person.id, selectedMonth, null);
+      const all = receiptShiftsForPeriod(person.id, period);
       if (!all.length) return null;
       const pending = all.filter((shift) => !isReceiptIssued(shift.id));
       const issuedNumbers = [...new Set(all.map((shift) => receiptForShift(shift.id)?.number).filter(Boolean))];
@@ -966,11 +964,6 @@
       const totalAmount = roundMoney(all.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
       return { person, all, pending, issuedNumbers, pendingAmount, totalAmount };
     }).filter(Boolean);
-
-    const readyToBatch = entries.filter((entry) => entry.pending.length > 0 && entry.pendingAmount > 0);
-    const batchButton = readyToBatch.length
-      ? `<button class="btn secondary small" type="button" data-emit-month-all>Emitir todos pendentes do mês (${readyToBatch.length})</button>`
-      : "";
 
     const body = entries.length
       ? `<div class="weekly-queue">${entries.map(({ person, all, pending, issuedNumbers, pendingAmount, totalAmount }) => {
@@ -989,34 +982,27 @@
           ? `<span class="status-pill">${pending.length} pendente(s)</span>`
           : `<span class="status-pill paid">Emitido nº ${issuedNumbers.join(", ")}</span>`;
         const actions = pending.length
-          ? `<div class="actions"><button class="btn outline small" type="button" data-select-month-person="${escapeHTML(person.id)}">Selecionar</button><button class="btn small" type="button" data-emit-month-person="${escapeHTML(person.id)}" ${pendingAmount <= 0 ? "disabled" : ""}>Emitir ${money(pendingAmount)}</button></div>`
+          ? `<div class="actions"><button class="btn outline small" type="button" data-select-period-person="${escapeHTML(person.id)}">Selecionar</button><button class="btn small" type="button" data-emit-period-person="${escapeHTML(person.id)}" ${pendingAmount <= 0 ? "disabled" : ""}>Emitir ${money(pendingAmount)}</button></div>`
           : "";
         return `<div class="weekly-card ${isActive ? "active" : ""}"><div class="weekly-card-top"><div><strong>${escapeHTML(person.name)}</strong><div class="weekly-card-meta">${escapeHTML(person.role || "Sem função")} · Dias: ${escapeHTML(dayText)}</div></div>${badge}</div><div class="weekly-card-top"><strong>${money(pending.length ? pendingAmount : totalAmount)}</strong>${actions}</div></div>`;
       }).join("")}</div>`
-      : `<div class="empty">Nenhum funcionário tem diárias marcadas em ${escapeHTML(monthLabel())}.</div>`;
+      : `<div class="empty">Nenhum funcionário tem diárias ou horas em ${escapeHTML(receiptPeriodLabel(period))}.</div>`;
 
-    return `<section class="card section"><div class="section-head"><div><h2>Equipe em ${escapeHTML(monthLabel())}</h2><p>Veja quem trabalhou no mês inteiro e selecione ou emita o recibo direto.</p></div>${batchButton}</div>${body}</section>`;
+    return `<section class="card section"><div class="section-head"><div><h2>Equipe · ${escapeHTML(receiptPeriodLabel(period))}</h2><p>Confira os lançamentos no período e emita recibos individuais.</p></div></div>${body}</section>`;
   }
 
   function receiptForm() {
     if (!store.people.length) {
-      return '<section class="card section"><div class="section-head"><div><h2>Emitir recibo</h2><p>Selecione a semana e as diárias ainda não incluídas em outro recibo.</p></div></div><div class="empty">Cadastre pessoas na aba Equipe antes de emitir recibos.</div></section>';
+      return '<section class="card section"><div class="section-head"><div><h2>Emitir recibo</h2><p>Escolha o período e as diárias ainda não incluídas em outro recibo.</p></div></div><div class="empty">Cadastre pessoas na aba Equipe antes de emitir recibos.</div></section>';
     }
-
-    const weeks = monthWeeks();
-    const resolvedWeek = resolveWeek(receiptWeek);
-    const activeWeekKey = resolvedWeek ? resolvedWeek.key : "all";
-    const weekPills = `<div class="week-pills" role="group" aria-label="Semanas de segunda a domingo">${weeks.map((week) => `<button type="button" class="week-pill ${activeWeekKey === week.key ? "active" : ""}" data-pick-week="${week.key}">${escapeHTML(week.shortLabel)}</button>`).join("")}<button type="button" class="week-pill ${activeWeekKey === "all" ? "active" : ""}" data-pick-week="all">Mês inteiro</button></div>`;
 
     const person = ensureReceiptDraft();
     const editing = findEditingReceipt();
-    const { available, selected, week } = getSelectedReceiptShifts(person);
+    const { available, selected, period } = getSelectedReceiptShifts(person);
     const amount = roundMoney(selected.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
     const hasMissingRate = selected.some((shift) => shiftHasZeroRate(person, shift.type, shift.hours));
 
-    const periodHeading = week
-      ? `Diárias e horas disponíveis · ${week.label}`
-      : `Diárias e horas disponíveis · ${monthLabel()}`;
+    const periodHeading = `Diárias e horas disponíveis · ${receiptPeriodLabel(period)}`;
 
     const shiftOptions = available.length
       ? available.map((shift) => {
@@ -1024,7 +1010,7 @@
         const shiftValue = shiftAmount(person, shift.type, shift.hours);
         return `<label class="shift-option"><input type="checkbox" data-receipt-shift value="${escapeHTML(shift.id)}" ${isChecked ? "checked" : ""}><span>${dateLabel(shift.date)} · ${escapeHTML(shiftTypeLabel(shift.type, shift.hours))}</span><strong>${money(shiftValue)}</strong></label>`;
       }).join("")
-      : `<div class="empty">Não há diárias ou horas pendentes para ${escapeHTML(person?.name || "este funcionário")} ${week ? `na ${escapeHTML(week.label)}` : "neste mês"}.</div>`;
+      : `<div class="empty">Não há diárias ou horas pendentes para ${escapeHTML(person?.name || "este funcionário")} neste período.</div>`;
 
     const toggleAllBtn = available.length
       ? `<button class="button-link" type="button" data-toggle-all-shifts>${selected.length === available.length ? "Desmarcar todas" : "Selecionar todas"}</button>`
@@ -1038,7 +1024,7 @@
     }
 
     const personOptions = store.people.map((entry) => {
-      const pending = shiftsForPeriod(entry.id, selectedMonth, week).filter((shift) => !isReceiptIssued(shift.id));
+      const pending = receiptShiftsForPeriod(entry.id, period).filter((shift) => !isReceiptIssued(shift.id));
       const pendingValue = roundMoney(pending.reduce((sum, shift) => sum + shiftAmount(entry, shift.type, shift.hours), 0));
       const countText = pending.length
         ? ` — ${pending.length} pendente(s) (${money(pendingValue)})`
@@ -1048,10 +1034,10 @@
 
     const formTitle = editing
       ? `Editando Recibo nº ${editing.number} · ${escapeHTML(editing.personName)}`
-      : "Emitir recibo semanal ou mensal";
+      : "Emitir recibo";
     const formSubtitle = editing
       ? "Adicione ou remova diárias abaixo (ou clique em Ajustar dias na Escala) e salve para reemitir este recibo."
-      : "Escolha a semana (segunda a domingo) e confira as diárias trabalhadas no período.";
+      : "Confira os lançamentos trabalhados no intervalo escolhido; apenas os dias selecionados serão incluídos.";
     const formTopActions = editing
       ? `<div class="actions"><button class="btn outline small" type="button" data-page="escala">Ajustar dias na Escala</button><button class="btn outline small" type="button" data-cancel-edit-receipt>Cancelar edição</button></div>`
       : "";
@@ -1062,24 +1048,17 @@
       ? `<button class="btn outline" type="button" data-cancel-edit-receipt>Cancelar</button>`
       : "";
 
-    const rosterSection = resolvedWeek
-      ? weeklyRosterSection(resolvedWeek)
-      : monthlyRosterSection();
-    return `<section class="card section"><div class="section-head"><div><h2>${formTitle}</h2><p>${formSubtitle}</p></div>${formTopActions}</div>${weekPills}<form id="receipt-form"><div class="receipt-form"><div><div class="field"><label for="receipt-person">Funcionário</label><select id="receipt-person" data-receipt-person ${editing ? "disabled" : ""}>${personOptions}</select></div><div class="field"><label for="receipt-reason">Referente a</label><input id="receipt-reason" name="reason" value="${escapeHTML(receiptDraft.reason)}" required></div><div class="form-grid"><div class="field wide"><label for="receipt-date">Data do recibo</label><input id="receipt-date" name="date" type="date" value="${escapeHTML(receiptDraft.date)}" required></div><div class="field wide"><label for="receipt-city">Cidade</label><input id="receipt-city" name="city" value="${escapeHTML(receiptDraft.city)}" required></div></div><div class="receipt-total"><span>Valor total</span><strong data-receipt-total>${money(amount)}</strong></div><div data-receipt-rate-hint>${rateHint}</div><div class="actions"><button class="btn" type="submit" ${!selected.length || amount <= 0 ? "disabled" : ""}>${submitLabel}</button>${cancelBtn}</div></div><div><div class="shift-options-head"><h3>${escapeHTML(periodHeading)}</h3>${toggleAllBtn}</div><div class="shift-options">${shiftOptions}</div></div></div></form></section>${rosterSection}`;
+    const rosterSection = periodRosterSection(period);
+    return `<section class="card section"><div class="section-head"><div><h2>${formTitle}</h2><p>${formSubtitle}</p></div>${formTopActions}</div><form id="receipt-form"><div class="receipt-form"><div><div class="field"><label for="receipt-person">Funcionário</label><select id="receipt-person" data-receipt-person ${editing ? "disabled" : ""}>${personOptions}</select></div><div class="field"><label for="receipt-reason">Referente a</label><input id="receipt-reason" name="reason" value="${escapeHTML(receiptDraft.reason)}" required></div><div class="form-grid"><div class="field wide"><label for="receipt-date">Data do recibo</label><input id="receipt-date" name="date" type="date" value="${escapeHTML(receiptDraft.date)}" required></div><div class="field wide"><label for="receipt-city">Cidade</label><input id="receipt-city" name="city" value="${escapeHTML(receiptDraft.city)}" required></div></div><div class="receipt-total"><span>Valor total</span><strong data-receipt-total>${money(amount)}</strong></div><div data-receipt-rate-hint>${rateHint}</div><div class="actions"><button class="btn" type="submit" ${!selected.length || amount <= 0 ? "disabled" : ""}>${submitLabel}</button>${cancelBtn}</div></div><div><div class="shift-options-head"><h3>${escapeHTML(periodHeading)}</h3>${toggleAllBtn}</div><div class="shift-options">${shiftOptions}</div></div></div></form></section>${rosterSection}`;
   }
 
   function filteredReceipts() {
     const records = [...store.receipts].sort((a, b) => b.number - a.number);
-    const week = resolveWeek(receiptWeek);
+    const period = selectedReceiptPeriod();
     if (receiptHistoryFilter === "period") {
-      if (week) {
-        return records.filter((receipt) => (
-          Array.isArray(receipt.shifts) && receipt.shifts.some((shift) => shift.date >= week.start && shift.date <= week.end)
-        ));
-      }
       return records.filter((receipt) => (
-        (Array.isArray(receipt.shifts) && receipt.shifts.some((shift) => String(shift.date || "").startsWith(`${selectedMonth}-`)))
-        || String(receipt.date || "").startsWith(`${selectedMonth}-`)
+        (Array.isArray(receipt.shifts) && receipt.shifts.some((shift) => shift.date >= period.start && shift.date <= period.end))
+        || (String(receipt.date || "") >= period.start && String(receipt.date || "") <= period.end)
       ));
     }
     if (receiptHistoryFilter === "month") {
@@ -1099,14 +1078,14 @@
   }
 
   function renderReceipts() {
-    const week = resolveWeek(receiptWeek);
+    const period = selectedReceiptPeriod();
     const records = filteredReceipts();
     const validIds = new Set(store.receipts.map((entry) => entry.id));
     selectedPrintIds = new Set([...selectedPrintIds].filter((id) => validIds.has(id)));
     const selectedInView = records.filter((entry) => selectedPrintIds.has(entry.id));
 
     const filterTitle = receiptHistoryFilter === "period"
-      ? (week ? week.label : monthLabel())
+      ? receiptPeriodLabel(period)
       : receiptHistoryFilter === "month"
         ? monthLabel()
         : "Todos os meses";
@@ -1123,10 +1102,10 @@
       : "";
 
     const filterButtons = store.receipts.length
-      ? `<div class="actions"><button class="btn ${receiptHistoryFilter === "period" ? "secondary" : "outline"} small" type="button" data-receipt-filter="period">${week ? `Semana ${week.index}` : "Mês atual"}</button><button class="btn ${receiptHistoryFilter === "month" ? "secondary" : "outline"} small" type="button" data-receipt-filter="month">Mês inteiro</button><button class="btn ${receiptHistoryFilter === "all" ? "secondary" : "outline"} small" type="button" data-receipt-filter="all">Todos</button><button class="btn danger small" type="button" data-delete-all-receipts>Excluir todos</button></div>`
+      ? `<div class="actions"><button class="btn ${receiptHistoryFilter === "period" ? "secondary" : "outline"} small" type="button" data-receipt-filter="period">Período selecionado</button><button class="btn ${receiptHistoryFilter === "month" ? "secondary" : "outline"} small" type="button" data-receipt-filter="month">Mês inteiro</button><button class="btn ${receiptHistoryFilter === "all" ? "secondary" : "outline"} small" type="button" data-receipt-filter="all">Todos</button><button class="btn danger small" type="button" data-delete-all-receipts>Excluir todos</button></div>`
       : "";
 
-    return `${pageHeader("Recibos", "Emita comprovantes semanais (segunda a domingo) ou mensais e imprima até 4 por folha A4.", `${monthPicker()}${periodSelect(receiptWeek, "data-receipt-week")}<button class="btn outline" data-print="all-receipts" ${records.length ? "" : "disabled"}>Imprimir todos (${records.length})</button>`)}${receiptForm()}<div data-receipt-preview-box>${receiptPreviewMarkup(records)}</div><section class="card section"><div class="section-head"><div><h2>Recibos emitidos · ${escapeHTML(filterTitle)}</h2><p>Marque os recibos desejados e clique em Imprimir selecionados para colocar até 4 na mesma folha sulfite.</p></div>${filterButtons}</div>${selectionBar}${history}</section>`;
+    return `${pageHeader("Recibos", "Emita recibos dos dias trabalhados em um intervalo escolhido ou no mês inteiro.", `${monthPicker()}<button class="btn outline" data-print="all-receipts" ${records.length ? "" : "disabled"}>Imprimir todos (${records.length})</button>`)}${receiptPeriodControls()}${receiptForm()}<div data-receipt-preview-box>${receiptPreviewMarkup(records)}</div><section class="card section"><div class="section-head"><div><h2>Recibos emitidos · ${escapeHTML(filterTitle)}</h2><p>Marque os recibos desejados e clique em Imprimir selecionados para colocar até 4 na mesma folha sulfite.</p></div>${filterButtons}</div>${selectionBar}${history}</section>`;
   }
 
   function teamListMarkup() {
@@ -1372,18 +1351,17 @@
     if (shiftDates.length) {
       const targetMonth = shiftDates[0].slice(0, 7);
       if (/^\d{4}-\d{2}$/.test(targetMonth)) selectedMonth = targetMonth;
-      const minDate = shiftDates[0];
-      const maxDate = shiftDates[shiftDates.length - 1];
-      const matchingWeek = monthWeeks(selectedMonth).find((week) => minDate >= week.start && maxDate <= week.end);
-      receiptWeek = matchingWeek ? matchingWeek.key : "all";
+      const monthEnd = `${selectedMonth}-${String(monthDays()).padStart(2, "0")}`;
+      receiptStartDate = shiftDates[0].startsWith(`${selectedMonth}-`) ? shiftDates[0] : `${selectedMonth}-01`;
+      receiptEndDate = shiftDates[shiftDates.length - 1].startsWith(`${selectedMonth}-`) ? shiftDates[shiftDates.length - 1] : monthEnd;
     }
 
-    const week = resolveWeek(receiptWeek);
-    const autoReason = buildDefaultReason(receipt.shifts || [], selectedMonth, week);
+    const period = selectedReceiptPeriod();
+    const autoReason = buildDefaultReason(receipt.shifts || [], selectedMonth);
     receiptDraft = {
       personId: receipt.personId,
       month: selectedMonth,
-      weekKey: week ? week.key : "all",
+      periodKey: `${period.start}|${period.end}`,
       checkedIds: new Set(receipt.shiftIds || []),
       reason: receipt.reason || autoReason,
       customReason: Boolean(receipt.reason && receipt.reason !== autoReason),
@@ -1402,7 +1380,7 @@
     editingReceiptId = "";
     receiptDraft.checkedIds = null;
     receiptDraft.customReason = false;
-    receiptDraft.weekKey = "";
+    receiptDraft.periodKey = "";
     render();
   }
 
@@ -1482,12 +1460,12 @@
 
   function syncReceiptFormLive() {
     const person = store.people.find((entry) => entry.id === receiptDraft.personId);
-    const { available, selected, week } = getSelectedReceiptShifts(person);
+    const { available, selected } = getSelectedReceiptShifts(person);
     const amount = roundMoney(selected.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
     const hasMissingRate = selected.some((shift) => shiftHasZeroRate(person, shift.type, shift.hours));
 
     if (!receiptDraft.customReason) {
-      receiptDraft.reason = buildDefaultReason(selected, selectedMonth, week);
+      receiptDraft.reason = buildDefaultReason(selected, selectedMonth);
       const reasonInput = document.querySelector("#receipt-reason");
       if (reasonInput) reasonInput.value = receiptDraft.reason;
     }
@@ -1821,6 +1799,8 @@
       const { year, monthNumber } = monthParts();
       const next = new Date(year, monthNumber - 1 + Number(monthShift.dataset.monthShift), 1);
       selectedMonth = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`;
+      receiptStartDate = "";
+      receiptEndDate = "";
       render();
       return;
     }
@@ -1828,40 +1808,43 @@
     const monthCurrent = event.target.closest("[data-month-current]");
     if (monthCurrent) {
       selectedMonth = localMonthString();
+      receiptStartDate = "";
+      receiptEndDate = "";
       render();
       return;
     }
 
-    const pickWeekBtn = event.target.closest("[data-pick-week]");
-    if (pickWeekBtn) {
-      receiptWeek = pickWeekBtn.dataset.pickWeek;
+    const receiptMonthBtn = event.target.closest("[data-receipt-month]");
+    if (receiptMonthBtn) {
+      receiptStartDate = "";
+      receiptEndDate = "";
       render();
       return;
     }
 
-    const selectMonthPersonBtn = event.target.closest("[data-select-month-person]");
-    if (selectMonthPersonBtn) {
-      receiptDraft.personId = selectMonthPersonBtn.dataset.selectMonthPerson;
+    const selectPeriodPersonBtn = event.target.closest("[data-select-period-person]");
+    if (selectPeriodPersonBtn) {
+      receiptDraft.personId = selectPeriodPersonBtn.dataset.selectPeriodPerson;
       receiptDraft.checkedIds = null;
       receiptDraft.customReason = false;
       const person = store.people.find((entry) => entry.id === receiptDraft.personId);
       const available = person
-        ? shiftsForPeriod(person.id, selectedMonth, null).filter((shift) => !isReceiptIssued(shift.id))
+        ? receiptShiftsForPeriod(person.id).filter((shift) => !isReceiptIssued(shift.id))
         : [];
-      receiptDraft.reason = buildDefaultReason(available, selectedMonth, null);
+      receiptDraft.reason = buildDefaultReason(available, selectedMonth);
       render();
       document.querySelector("#receipt-form")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       return;
     }
 
-    const emitMonthPersonBtn = event.target.closest("[data-emit-month-person]");
-    if (emitMonthPersonBtn) {
-      const person = store.people.find((entry) => entry.id === emitMonthPersonBtn.dataset.emitMonthPerson);
+    const emitPeriodPersonBtn = event.target.closest("[data-emit-period-person]");
+    if (emitPeriodPersonBtn) {
+      const person = store.people.find((entry) => entry.id === emitPeriodPersonBtn.dataset.emitPeriodPerson);
       if (!person) return;
-      const pending = shiftsForPeriod(person.id, selectedMonth, null).filter((shift) => !isReceiptIssued(shift.id));
+      const pending = receiptShiftsForPeriod(person.id).filter((shift) => !isReceiptIssued(shift.id));
       const date = receiptDraft.date || localDateString();
       const city = (receiptDraft.city || store.settings.city || "Pardinho").trim();
-      const reason = buildDefaultReason(pending, selectedMonth, null);
+      const reason = buildDefaultReason(pending, selectedMonth);
       const receipt = issueReceiptForPerson(person, pending, { reason, date, city });
       if (!receipt) {
         notify(`Configure o valor de diária ou hora de ${person.name} na aba Equipe antes de emitir.`);
@@ -1878,25 +1861,30 @@
       return;
     }
 
-    const emitMonthAllBtn = event.target.closest("[data-emit-month-all]");
-    if (emitMonthAllBtn) {
-      const date = receiptDraft.date || localDateString();
+    const emitPeriodAllBtn = event.target.closest("[data-emit-period-all]");
+    if (emitPeriodAllBtn) {
+      const period = selectedReceiptPeriod();
+      const date = String(receiptDraft.date || "").trim();
       const city = (receiptDraft.city || store.settings.city || "Pardinho").trim();
+      if (!date) {
+        notify("Informe a data do recibo que será aplicada a todos os funcionários.");
+        return;
+      }
       const candidates = store.people.map((person) => {
-        const pending = shiftsForPeriod(person.id, selectedMonth, null).filter((shift) => !isReceiptIssued(shift.id));
+        const pending = receiptShiftsForPeriod(person.id, period).filter((shift) => !isReceiptIssued(shift.id));
         const amount = roundMoney(pending.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
         return { person, pending, amount };
       }).filter((item) => item.pending.length > 0 && item.amount > 0);
 
       if (!candidates.length) {
-        notify("Nenhum funcionário com valor configurado possui diárias ou horas pendentes neste mês.");
+        notify(`Nenhum funcionário com valor configurado possui diárias ou horas pendentes em ${receiptPeriodLabel(period)}.`);
         return;
       }
-      if (!window.confirm(`Emitir ${candidates.length} recibo(s) para todos os funcionários com diárias/horas pendentes em ${monthLabel()}?`)) return;
+      if (!window.confirm(`Emitir ${candidates.length} recibo(s) no período ${receiptPeriodLabel(period)}? A data do recibo será ${dateLabel(date)} para todos.`)) return;
 
       const created = [];
       candidates.forEach(({ person, pending }) => {
-        const reason = buildDefaultReason(pending, selectedMonth, null);
+        const reason = buildDefaultReason(pending, selectedMonth);
         const receipt = issueReceiptForPerson(person, pending, { reason, date, city });
         if (receipt) created.push(receipt);
       });
@@ -1907,84 +1895,7 @@
         receiptDraft.checkedIds = null;
         receiptDraft.customReason = false;
         render();
-        notify(`${created.length} recibo(s) emitido(s) para ${monthLabel()}.`);
-      }
-      return;
-    }
-
-    const selectWeekPersonBtn = event.target.closest("[data-select-week-person]");
-    if (selectWeekPersonBtn) {
-      receiptDraft.personId = selectWeekPersonBtn.dataset.selectWeekPerson;
-      receiptDraft.checkedIds = null;
-      receiptDraft.customReason = false;
-      const week = resolveWeek(receiptWeek);
-      const person = store.people.find((entry) => entry.id === receiptDraft.personId);
-      const available = person ? shiftsForPeriod(person.id, selectedMonth, week).filter((shift) => !isReceiptIssued(shift.id)) : [];
-      receiptDraft.reason = buildDefaultReason(available, selectedMonth, week);
-      render();
-      document.querySelector("#receipt-form")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      return;
-    }
-
-    const emitWeekPersonBtn = event.target.closest("[data-emit-week-person]");
-    if (emitWeekPersonBtn) {
-      const week = resolveWeek(receiptWeek);
-      const person = store.people.find((entry) => entry.id === emitWeekPersonBtn.dataset.emitWeekPerson);
-      if (!person || !week) return;
-      const pending = shiftsForPeriod(person.id, selectedMonth, week).filter((shift) => !isReceiptIssued(shift.id));
-      const date = receiptDraft.date || localDateString();
-      const city = (receiptDraft.city || store.settings.city || "Pardinho").trim();
-      const reason = buildDefaultReason(pending, selectedMonth, week);
-      const receipt = issueReceiptForPerson(person, pending, { reason, date, city });
-      if (!receipt) {
-        notify(`Configure o valor de diária ou hora de ${person.name} na aba Equipe antes de emitir.`);
-        return;
-      }
-      receiptDraft.checkedIds = null;
-      receiptDraft.customReason = false;
-      receiptDraft.weekKey = "";
-      if (saveStore()) {
-        selectedReceiptId = receipt.id;
-        selectedPrintIds.add(receipt.id);
-        render();
-        notify(`Recibo nº ${receipt.number} emitido para ${person.name}.`);
-      }
-      return;
-    }
-
-    const emitWeekAllBtn = event.target.closest("[data-emit-week-all]");
-    if (emitWeekAllBtn) {
-      const week = resolveWeek(receiptWeek);
-      if (!week) return;
-      const date = receiptDraft.date || localDateString();
-      const city = (receiptDraft.city || store.settings.city || "Pardinho").trim();
-      const candidates = store.people.map((person) => {
-        const pending = shiftsForPeriod(person.id, selectedMonth, week).filter((shift) => !isReceiptIssued(shift.id));
-        const amount = roundMoney(pending.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
-        return { person, pending, amount };
-      }).filter((item) => item.pending.length > 0 && item.amount > 0);
-
-      if (!candidates.length) {
-        notify("Nenhum funcionário com valor configurado possui diárias ou horas pendentes nesta semana.");
-        return;
-      }
-      if (!window.confirm(`Emitir ${candidates.length} recibo(s) para todos os funcionários com diárias/horas pendentes na ${week.label}?`)) return;
-
-      const created = [];
-      candidates.forEach(({ person, pending }) => {
-        const reason = buildDefaultReason(pending, selectedMonth, week);
-        const receipt = issueReceiptForPerson(person, pending, { reason, date, city });
-        if (receipt) created.push(receipt);
-      });
-
-      if (created.length && saveStore()) {
-        selectedReceiptId = created[0].id;
-        created.forEach((receipt) => selectedPrintIds.add(receipt.id));
-        receiptDraft.checkedIds = null;
-        receiptDraft.customReason = false;
-        receiptDraft.weekKey = "";
-        render();
-        notify(`${created.length} recibo(s) emitido(s) para a ${week.shortLabel}.`);
+        notify(`${created.length} recibo(s) emitido(s) para ${receiptPeriodLabel(period)}.`);
       }
       return;
     }
@@ -2146,7 +2057,7 @@
       if (editingReceiptId === receipt.id) editingReceiptId = "";
       receiptDraft.checkedIds = null;
       receiptDraft.customReason = false;
-      receiptDraft.weekKey = "";
+      receiptDraft.periodKey = "";
       if (saveStore()) {
         render();
         notify(`Recibo nº ${receipt.number} excluído. Diárias liberadas.`);
@@ -2166,7 +2077,7 @@
       selectedPrintIds.clear();
       receiptDraft.checkedIds = null;
       receiptDraft.customReason = false;
-      receiptDraft.weekKey = "";
+      receiptDraft.periodKey = "";
       if (saveStore()) {
         render();
         notify(`${count} recibo(s) excluído(s). Diárias e horas liberadas.`);
@@ -2234,11 +2145,12 @@
       store = initialStore;
       selectedMonth = "2026-11";
       summaryWeek = "all";
-      receiptWeek = "1";
+      receiptStartDate = "";
+      receiptEndDate = "";
       selectedReceiptId = "";
       editingReceiptId = "";
       selectedPrintIds.clear();
-      receiptDraft = { personId: "", month: "", weekKey: "", checkedIds: null, reason: "", customReason: false, date: "", city: "" };
+      receiptDraft = { personId: "", month: "", periodKey: "", checkedIds: null, reason: "", customReason: false, date: "", city: "" };
       if (saveStore()) {
         render();
         notify("Dados iniciais restaurados.");
@@ -2279,6 +2191,8 @@
     if (event.target.matches("[data-month]")) {
       if (!/^\d{4}-\d{2}$/.test(event.target.value)) return;
       selectedMonth = event.target.value;
+      receiptStartDate = "";
+      receiptEndDate = "";
       render();
       return;
     }
@@ -2289,8 +2203,26 @@
       return;
     }
 
-    if (event.target.matches("[data-receipt-week]")) {
-      receiptWeek = event.target.value;
+    if (event.target.matches("[data-receipt-start]")) {
+      const period = selectedReceiptPeriod();
+      if (!event.target.value.startsWith(`${selectedMonth}-`) || event.target.value > period.end) {
+        notify("A data inicial deve estar dentro do mês e não pode ser posterior à data final.");
+        render();
+        return;
+      }
+      receiptStartDate = event.target.value;
+      render();
+      return;
+    }
+
+    if (event.target.matches("[data-receipt-end]")) {
+      const period = selectedReceiptPeriod();
+      if (!event.target.value.startsWith(`${selectedMonth}-`) || event.target.value < period.start) {
+        notify("A data final deve estar dentro do mês e não pode ser anterior à data inicial.");
+        render();
+        return;
+      }
+      receiptEndDate = event.target.value;
       render();
       return;
     }
@@ -2299,10 +2231,9 @@
       receiptDraft.personId = event.target.value;
       receiptDraft.checkedIds = null;
       receiptDraft.customReason = false;
-      const week = resolveWeek(receiptWeek);
       const person = store.people.find((entry) => entry.id === receiptDraft.personId);
-      const available = person ? shiftsForPeriod(person.id, selectedMonth, week).filter((shift) => !isReceiptIssued(shift.id)) : [];
-      receiptDraft.reason = buildDefaultReason(available, selectedMonth, week);
+      const available = person ? receiptShiftsForPeriod(person.id).filter((shift) => !isReceiptIssued(shift.id)) : [];
+      receiptDraft.reason = buildDefaultReason(available, selectedMonth);
       render();
       return;
     }
@@ -2341,7 +2272,9 @@
           store = importedStore;
           selectedReceiptId = "";
           editingReceiptId = "";
-          receiptDraft = { personId: "", month: "", weekKey: "", checkedIds: null, reason: "", customReason: false, date: "", city: "" };
+          receiptStartDate = "";
+          receiptEndDate = "";
+          receiptDraft = { personId: "", month: "", periodKey: "", checkedIds: null, reason: "", customReason: false, date: "", city: "" };
           if (saveStore()) {
             render();
             notify("Backup importado com sucesso.");
@@ -2444,12 +2377,15 @@
 
     if (event.target.matches("#receipt-form")) {
       event.preventDefault();
-      const week = resolveWeek(receiptWeek);
+      const existingEditing = findEditingReceipt();
       const personId = event.target.querySelector("[data-receipt-person]").value;
       const person = store.people.find((entry) => entry.id === personId);
       const form = new FormData(event.target);
       const selectedIds = [...event.target.querySelectorAll("[data-receipt-shift]:checked")].map((input) => input.value);
-      const shifts = person ? shiftsForPeriod(person.id, selectedMonth, week).filter((shift) => selectedIds.includes(shift.id) && !isReceiptIssued(shift.id)) : [];
+      const shifts = person
+        ? receiptShiftsForPeriod(person.id, selectedReceiptPeriod(), Boolean(existingEditing))
+          .filter((shift) => selectedIds.includes(shift.id) && !isReceiptIssued(shift.id))
+        : [];
       if (!person || !shifts.length) {
         notify("Selecione ao menos uma diária ou hora disponível.");
         return;
@@ -2466,7 +2402,6 @@
         notify("Configure o valor da diária ou da hora na aba Equipe antes de emitir o recibo.");
         return;
       }
-      const existingEditing = findEditingReceipt();
       const receipt = existingEditing
         ? updateReceiptRecord(existingEditing, person, shifts, { reason, date, city })
         : issueReceiptForPerson(person, shifts, { reason, date, city });
@@ -2474,7 +2409,7 @@
       editingReceiptId = "";
       receiptDraft.checkedIds = null;
       receiptDraft.customReason = false;
-      receiptDraft.weekKey = "";
+      receiptDraft.periodKey = "";
       if (saveStore()) {
         selectedReceiptId = receipt.id;
         selectedPrintIds.add(receipt.id);

@@ -978,6 +978,34 @@ h3 {
   gap: 18px;
 }
 
+.receipt-period-controls {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+}
+
+.receipt-period-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(150px, 1fr));
+  gap: 12px;
+  flex: 1;
+}
+
+.receipt-period-fields .field {
+  margin: 0;
+}
+
+.receipt-period-controls .helper {
+  flex-basis: 100%;
+  margin: 0 0 10px;
+}
+
 .shift-options-head {
   display: flex;
   justify-content: space-between;
@@ -1338,6 +1366,15 @@ h3 {
     grid-template-columns: 1fr;
   }
 
+  .receipt-period-controls {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .receipt-period-fields {
+    flex-basis: 100%;
+  }
+
   .form-grid {
     grid-template-columns: repeat(2, minmax(120px, 1fr));
   }
@@ -1371,6 +1408,10 @@ h3 {
   }
 
   .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .receipt-period-fields {
     grid-template-columns: 1fr;
   }
 

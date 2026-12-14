@@ -25,8 +25,9 @@ COMO USAR
 3. Em Resumo, confira os totais de diárias, dobras e horas trabalhadas por
    funcionário (por semana de segunda a domingo ou mês inteiro); use Exportar CSV
    ou Imprimir / PDF.
-4. Em Recibos, selecione a semana (segunda a domingo) ou o mês inteiro, escolha o
-   funcionário (ou emita diretamente para todos da semana) e gere o recibo.
+4. Em Recibos, escolha as datas inicial e final (ou clique em “Mês inteiro”).
+   Confira os dias trabalhados nesse intervalo e emita recibos por funcionário
+   ou para todos os funcionários pendentes do período.
    Diárias e horas já incluídas em recibos ficam protegidas na Escala; caso
    precise alterá-las, reabra o recibo para edição ou exclua o recibo emitido.
 5. Use Imprimir recibo / PDF ou Imprimir todos. Na janela de impressão,
