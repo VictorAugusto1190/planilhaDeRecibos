@@ -1290,7 +1290,7 @@
   }
 
   function renderSettings() {
-    return `${pageHeader("Configurações", "Dados usados nos recibos, numeração e backup do sistema.")}<section class="card section"><h2>Dados de pagamento e numeração</h2><form id="settings-form"><div class="form-grid"><div class="field wide"><label for="payer">Quem está pagando / empresa</label><input id="payer" name="payer" value="${escapeHTML(store.settings.payer)}" placeholder="Nome da empresa ou responsável"></div><div class="field wide"><label for="company-password">Senha para alterar o nome da empresa</label><div class="password-field-row"><input id="company-password" name="companyPassword" type="password" autocomplete="off" aria-label="Senha para alterar o nome da empresa"><button class="btn outline" type="button" data-toggle-company-password aria-pressed="false">Ver senha</button></div></div><div class="field"><label for="city">Cidade padrão</label><input id="city" name="city" value="${escapeHTML(store.settings.city)}" required></div><div class="field"><label for="next-receipt-no">Próximo nº do recibo</label><input id="next-receipt-no" name="nextReceiptNo" type="number" min="1" step="1" value="${store.nextReceiptNo}" required></div></div><button class="btn" type="submit">Salvar configurações</button></form><div class="hint-box">Os dados ficam salvos localmente neste navegador. Para gerar um PDF, use os botões de impressão e escolha “Salvar como PDF” na janela de impressão.</div></section><section class="card section"><div class="section-head"><div><h2>Backup e restauração</h2><p>Exporte um arquivo JSON para guardar cópia de segurança ou transferir para outro computador.</p></div></div><div class="actions"><button class="btn secondary" type="button" data-export-backup>Exportar backup (JSON)</button><label class="btn outline" style="margin:0">Importar backup (JSON)<input type="file" accept=".json,application/json" data-import-backup hidden></label><button class="btn danger" type="button" data-reset-store>Restaurar dados iniciais</button></div></section>`;
+    return `${pageHeader("Configurações", "Dados usados nos recibos, numeração e backup do sistema.")}<section class="card section"><h2>Dados de pagamento e numeração</h2><form id="settings-form"><div class="form-grid"><div class="field wide"><label for="payer">Quem está pagando / empresa</label><input id="payer" name="payer" value="${escapeHTML(store.settings.payer)}" placeholder="Nome da empresa ou responsável"></div><div class="field wide"><label for="company-password">Senha para alterar o nome da empresa</label><div class="password-field-row"><input id="company-password" name="companyPassword" type="password" autocomplete="off" aria-label="Senha para alterar o nome da empresa"><button class="btn outline" type="button" data-toggle-company-password aria-pressed="false">Ver senha</button></div></div><div class="field"><label for="city">Cidade padrão</label><input id="city" name="city" value="${escapeHTML(store.settings.city)}" required></div><div class="field"><label for="next-receipt-no">Próximo nº do recibo</label><input id="next-receipt-no" name="nextReceiptNo" type="number" min="1" step="1" value="${store.nextReceiptNo}" required></div></div><button class="btn" type="submit">Salvar configurações</button></form><div class="hint-box">Os dados ficam sincronizados automaticamente com o banco de dados na nuvem (${escapeHTML(authState.username || "usuário")}). Para gerar um PDF, use os botões de impressão e escolha “Salvar como PDF” na janela de impressão.</div></section><section class="card section"><div class="section-head"><div><h2>Banco de dados na nuvem</h2><p>Puxe os dados atuais do servidor, envie os dados salvos neste navegador ou resete o banco para o padrão inicial.</p></div></div><div class="actions"><button class="btn secondary" type="button" data-pull-cloud>Puxar dados atuais do banco</button><button class="btn outline" type="button" data-sync-local-cloud>Enviar dados deste navegador para o banco</button><button class="btn danger" type="button" data-reset-store>Resetar banco de dados</button></div></section><section class="card section"><div class="section-head"><div><h2>Backup e restauração</h2><p>Exporte um arquivo JSON para guardar cópia de segurança ou transferir para outro computador.</p></div></div><div class="actions"><button class="btn secondary" type="button" data-export-backup>Exportar backup (JSON)</button><label class="btn outline" style="margin:0">Importar backup (JSON)<input type="file" accept=".json,application/json" data-import-backup hidden></label></div></section>`;
   }
 
   function integerWords(number) {
@@ -2361,9 +2361,53 @@
       return;
     }
 
+    const pullCloudBtn = event.target.closest("[data-pull-cloud]");
+    if (pullCloudBtn) {
+      if (!window.confirm(
+        "PUXAR DADOS ATUAIS DO BANCO DE DADOS:\n\n"
+        + "Esta opção busca os dados mais recentes salvos no banco de dados na nuvem e atualiza o que você vê na tela agora.\n\n"
+        + "Ela NÃO apaga nada no servidor.\n\n"
+        + "Deseja puxar os dados do banco agora?",
+      )) return;
+      try {
+        const response = await fetch("/api/store", { credentials: "same-origin" });
+        if (response.status === 401) {
+          authState.username = null;
+          authState.error = "Sua sessão expirou. Faça login novamente.";
+          render();
+          return;
+        }
+        if (!response.ok) throw new Error("Falha ao buscar");
+        const payload = await response.json();
+        if (payload.data) {
+          store = sanitizeStore(payload.data);
+          saveStore({ syncCloud: false });
+        }
+        authState.syncStatus = "saved";
+        render();
+        notify(`Dados do banco carregados: ${store.people.length} funcionário(s) e ${store.receipts.length} recibo(s).`);
+      } catch {
+        notify("Erro ao puxar os dados do banco de dados.");
+      }
+      return;
+    }
+
     const syncLocalBtn = event.target.closest("[data-sync-local-cloud]");
     if (syncLocalBtn) {
-      if (!window.confirm("Substituir os dados da nuvem pelos dados salvos neste navegador?")) return;
+      if (!localStorage.getItem(STORAGE_KEY)) {
+        window.alert(
+          "ENVIAR DADOS DESTE NAVEGADOR PARA O BANCO:\n\n"
+          + "Não foi encontrado nenhum cache antigo salvo localmente neste navegador.\n\n"
+          + "Se quiser enviar um arquivo de backup, use a opção 'Importar backup (JSON)' logo abaixo.",
+        );
+        return;
+      }
+      if (!window.confirm(
+        "ENVIAR DADOS DESTE NAVEGADOR PARA O BANCO:\n\n"
+        + "ATENÇÃO: Esta opção APAGA os dados atuais que estão no banco de dados na nuvem e os SUBSTITUI pelos dados salvos no cache local deste navegador.\n\n"
+        + "Use apenas no navegador que possui os dados mais recentes que você deseja manter.\n\n"
+        + "Deseja continuar e substituir os dados do banco?",
+      )) return;
       await syncLocalBackupToCloud();
       return;
     }
@@ -2377,7 +2421,11 @@
 
     const resetBtn = event.target.closest("[data-reset-store]");
     if (resetBtn) {
-      if (!window.confirm("Restaurar os dados iniciais de novembro de 2026? Isso apagará funcionários adicionados, valores e recibos atuais neste navegador.")) return;
+      if (!window.confirm(
+        "RESETAR BANCO DE DADOS:\n\n"
+        + "ATENÇÃO: Esta opção APAGA todos os funcionários adicionados, marcações, horas e recibos emitidos (tanto na tela quanto no banco de dados na nuvem) e restaura os dados iniciais de novembro de 2026.\n\n"
+        + "Deseja realmente resetar todo o banco?",
+      )) return;
       const initialStore = emptyStore();
       if (!(await requestCompanyNameAuthorization(initialStore.settings.payer))) return;
       store = initialStore;
@@ -2389,9 +2437,10 @@
       editingReceiptId = "";
       selectedPrintIds.clear();
       receiptDraft = { personId: "", month: "", periodKey: "", checkedIds: null, reason: "", customReason: false, date: "", city: "" };
-      if (saveStore()) {
+      if (saveStore({ syncCloud: false })) {
+        await pushStoreToCloud(store);
         render();
-        notify("Dados iniciais restaurados.");
+        notify("Banco de dados resetado para os dados iniciais.");
       }
     }
   });
