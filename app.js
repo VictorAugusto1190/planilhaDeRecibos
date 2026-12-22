@@ -2,6 +2,8 @@
 
 (() => {
   const STORAGE_KEY = "planilhaDeRecibos_v1";
+  const CLOUD_CACHE_KEY = "planilhaDeRecibos_cloud_v1";
+  const SYNCED_FLAG_KEY = "planilhaDeRecibos_cloud_synced";
   const DEFAULT_PAYER = "ANDRIEA CLEMENTE DA SILA SEVERINI";
   const COMPANY_PASSWORD_HASH = "6738f337ce834bd99676ee7f396a0e3cfed44ce303589095aff72c63f12c792c";
   const LEGACY_LUCAS_SEED_SHIFT = "seed-24|2026-11-30";
@@ -329,7 +331,8 @@
 
   function saveStore({ syncCloud = true } = {}) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      const targetKey = authState.username ? CLOUD_CACHE_KEY : STORAGE_KEY;
+      localStorage.setItem(targetKey, JSON.stringify(store));
       if (syncCloud && authState.username) scheduleCloudSave();
       return true;
     } catch (error) {
@@ -340,6 +343,7 @@
 
   function hasLocalBrowserBackup() {
     try {
+      if (localStorage.getItem(SYNCED_FLAG_KEY) === "1") return false;
       const saved = localStorage.getItem(STORAGE_KEY);
       if (!saved) return false;
       const parsed = JSON.parse(saved);
@@ -446,6 +450,7 @@
       localSyncDismissed = true;
       const ok = await pushStoreToCloud(store);
       if (ok) {
+        localStorage.setItem(SYNCED_FLAG_KEY, "1");
         saveStore({ syncCloud: false });
         render();
         notify("Dados deste navegador sincronizados com o banco de dados!");
