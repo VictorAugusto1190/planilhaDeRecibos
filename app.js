@@ -114,6 +114,14 @@
         || (key === LEGACY_LUCAS_SEED_SHIFT && hasLegacyLucasShift));
   }
 
+  function sortPeople(people = []) {
+    return [...people].sort((a, b) => {
+      const byName = String(a?.name || "").localeCompare(String(b?.name || ""), "pt-BR", { sensitivity: "base" });
+      if (byName !== 0) return byName;
+      return String(a?.role || "").localeCompare(String(b?.role || ""), "pt-BR", { sensitivity: "base" });
+    });
+  }
+
   function emptyStore() {
     const mergedMap = new Map();
     SEED_ROWS.forEach(([rawName, rawRole, type, days]) => {
@@ -161,7 +169,7 @@
 
     return {
       version: 5,
-      people,
+      people: sortPeople(people),
       shifts,
       hours: {},
       receipts: [],
@@ -214,14 +222,14 @@
     ) {
       delete shifts[LUCAS_SEED_SHIFT];
     }
-    const people = Array.isArray(parsed.people)
+    const people = sortPeople(Array.isArray(parsed.people)
       ? parsed.people.map((person) => ({
         ...person,
         rateDay: Number(person?.rateDay || 0),
         rateNight: Number(person?.rateNight || 0),
         rateHour: Number(person?.rateHour || 0),
       }))
-      : [];
+      : []);
     receipts = receipts.map((receipt) => {
       if (!receipt || typeof receipt !== "object") return receipt;
       const person = people.find((entry) => entry.id === receipt.personId);
@@ -2336,6 +2344,7 @@
       } else {
         store.people.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, ...values });
       }
+      store.people = sortPeople(store.people);
       if (saveStore()) {
         render();
         notify(id ? "Funcionário atualizado." : "Funcionário cadastrado.");
