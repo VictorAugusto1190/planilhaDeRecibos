@@ -1439,3 +1439,94 @@ h3 {
     min-width: 145px;
   }
 }
+
+/* Auth & Cloud Sync */
+.topbar-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(25, 59, 50, 0.08);
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.sync-badge {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.sync-badge.saving {
+  color: #845308;
+}
+
+.sync-badge.error {
+  color: #aa4031;
+}
+
+.auth-screen {
+  min-height: calc(100vh - 140px);
+  display: grid;
+  place-items: center;
+  padding: 20px 0;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 28px;
+  box-shadow: 0 18px 42px rgba(25, 59, 50, 0.08);
+}
+
+.auth-card h1 {
+  margin: 4px 0 6px;
+  font-size: 24px;
+}
+
+.auth-card .subtitle {
+  margin: 0 0 18px;
+}
+
+.auth-card .field {
+  margin-bottom: 12px;
+}
+
+.auth-error {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fdf1ef;
+  border: 1px solid #f2c7c0;
+  color: #aa4031;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sync-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #eef6f0;
+  border: 1px solid #c6dfcc;
+  color: #193b32;
+  font-size: 12px;
+}

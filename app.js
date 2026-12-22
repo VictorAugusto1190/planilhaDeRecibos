@@ -8,6 +8,8 @@
   const LUCAS_SEED_SHIFT = "seed-19|2026-11-30";
   const app = document.querySelector("#app");
   const toastNode = document.querySelector("#toast");
+  const authStatusNode = document.querySelector("#auth-status");
+  const tabsNav = document.querySelector(".tabs");
 
   const SEED_ROWS = [
     ["Augusto", "Manutenção", "D", [4, 11, 18]],
@@ -69,6 +71,15 @@
   let teamQuery = "";
   let toastTimer;
   let cellPopoverState = null;
+  let cloudSaveTimer = null;
+  let localSyncDismissed = false;
+  let authState = {
+    checking: true,
+    username: null,
+    syncStatus: "idle",
+    error: "",
+    submitting: false,
+  };
 
   let receiptDraft = {
     personId: "",
@@ -316,13 +327,133 @@
     }
   }
 
-  function saveStore() {
+  function saveStore({ syncCloud = true } = {}) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      if (syncCloud && authState.username) scheduleCloudSave();
       return true;
     } catch (error) {
       notify("Falha ao salvar. Verifique o espaço disponível no navegador.");
       return false;
+    }
+  }
+
+  function hasLocalBrowserBackup() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (!saved) return false;
+      const parsed = JSON.parse(saved);
+      if (!parsed || !Array.isArray(parsed.people)) return false;
+      if (isUntouchedV1Seed(parsed)) return false;
+      return parsed.people.length > 0 || (Array.isArray(parsed.receipts) && parsed.receipts.length > 0);
+    } catch {
+      return false;
+    }
+  }
+
+  function renderAuthHeader() {
+    if (tabsNav) tabsNav.style.display = authState.username ? "" : "none";
+    if (!authStatusNode) return;
+    if (!authState.username) {
+      authStatusNode.innerHTML = "";
+      return;
+    }
+    const syncText = authState.syncStatus === "saving"
+      ? "Salvando na nuvem..."
+      : authState.syncStatus === "error"
+        ? "Erro ao sincronizar"
+        : "Salvo na nuvem";
+    const syncClass = authState.syncStatus === "saving"
+      ? "saving"
+      : authState.syncStatus === "error"
+        ? "error"
+        : "";
+    authStatusNode.innerHTML = `<span class="sync-badge ${syncClass}">${escapeHTML(syncText)}</span><span class="user-pill">${escapeHTML(authState.username)}</span><button class="btn outline small" type="button" data-logout>Sair</button>`;
+  }
+
+  async function pushStoreToCloud(payload = store) {
+    if (!authState.username) return false;
+    authState.syncStatus = "saving";
+    renderAuthHeader();
+    try {
+      const response = await fetch("/api/store", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ data: payload }),
+      });
+      if (response.status === 401) {
+        authState.username = null;
+        authState.syncStatus = "idle";
+        authState.error = "Sua sessão expirou. Faça login novamente.";
+        render();
+        return false;
+      }
+      if (!response.ok) throw new Error("Falha ao salvar");
+      authState.syncStatus = "saved";
+      renderAuthHeader();
+      return true;
+    } catch {
+      authState.syncStatus = "error";
+      renderAuthHeader();
+      return false;
+    }
+  }
+
+  function scheduleCloudSave() {
+    if (!authState.username) return;
+    authState.syncStatus = "saving";
+    renderAuthHeader();
+    clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = setTimeout(() => {
+      pushStoreToCloud(store);
+    }, 300);
+  }
+
+  async function checkSession() {
+    authState.checking = true;
+    render();
+    try {
+      const response = await fetch("/api/store", { credentials: "same-origin" });
+      if (response.ok) {
+        const payload = await response.json();
+        authState.username = payload.username || "marcos";
+        authState.syncStatus = "saved";
+        authState.error = "";
+        if (payload.data) {
+          store = sanitizeStore(payload.data);
+          saveStore({ syncCloud: false });
+        }
+      } else {
+        authState.username = null;
+      }
+    } catch {
+      authState.username = null;
+      authState.error = "Não foi possível conectar ao banco de dados.";
+    } finally {
+      authState.checking = false;
+      render();
+    }
+  }
+
+  async function syncLocalBackupToCloud() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (!saved) return notify("Nenhum dado local encontrado neste navegador.");
+      const parsed = JSON.parse(saved);
+      const nextStore = sanitizeStore(parsed);
+      store = nextStore;
+      localSyncDismissed = true;
+      const ok = await pushStoreToCloud(store);
+      if (ok) {
+        saveStore({ syncCloud: false });
+        render();
+        notify("Dados deste navegador sincronizados com o banco de dados!");
+      } else {
+        notify("Não foi possível enviar os dados para o banco.");
+      }
+    } catch {
+      notify("Erro ao ler os dados locais do navegador.");
     }
   }
 
@@ -670,8 +801,24 @@
     cellPopoverState = null;
   }
 
+  function renderLoginScreen() {
+    const errorBox = authState.error
+      ? `<div class="auth-error">${escapeHTML(authState.error)}</div>`
+      : "";
+    return `<section class="auth-screen"><div class="auth-card"><div class="eyebrow">Escala & Recibos · Banco de Dados</div><h1>Entrar no sistema</h1><p class="subtitle">Acesse com seu usuário e senha para carregar e salvar seus recibos na nuvem.</p>${errorBox}<form id="login-form"><div class="field"><label for="login-username">Usuário</label><input id="login-username" name="username" autocomplete="username" placeholder="marcos" required></div><div class="field"><label for="login-password">Senha</label><input id="login-password" name="password" type="password" autocomplete="current-password" required></div><div class="actions" style="margin-top:16px"><button class="btn" type="submit" style="width:100%" ${authState.submitting ? "disabled" : ""}>${authState.submitting ? "Entrando..." : "Entrar"}</button></div></form></div></section>`;
+  }
+
   function render() {
     closeCellPopover();
+    renderAuthHeader();
+    if (authState.checking) {
+      app.innerHTML = '<section class="auth-screen"><div class="auth-card"><div class="eyebrow">Escala & Recibos</div><h1>Conectando...</h1><p class="subtitle">Carregando dados do banco de dados.</p></div></section>';
+      return;
+    }
+    if (!authState.username) {
+      app.innerHTML = renderLoginScreen();
+      return;
+    }
     document.querySelectorAll("[data-page]").forEach((button) => {
       button.classList.toggle("active", button.dataset.page === page);
     });
@@ -682,7 +829,10 @@
       equipe: renderTeam,
       configuracoes: renderSettings,
     };
-    app.innerHTML = (views[page] || renderSchedule)();
+    const syncBanner = !localSyncDismissed && hasLocalBrowserBackup()
+      ? '<div class="sync-banner"><span>Encontramos dados salvos localmente neste navegador. Deseja enviá-los para o banco de dados na nuvem?</span><div class="actions"><button class="btn small" type="button" data-sync-local-cloud>Enviar dados deste navegador para a nuvem</button><button class="btn outline small" type="button" data-dismiss-local-sync>Agora não</button></div></div>'
+      : "";
+    app.innerHTML = `${syncBanner}${(views[page] || renderSchedule)()}`;
   }
 
   function pageHeader(title, subtitle, actions = "") {
@@ -1183,17 +1333,41 @@
     return centavos ? `${realText} e ${integerWords(centavos)} ${centavos === 1 ? "centavo" : "centavos"}` : realText;
   }
 
-  function printDocument(title, content, { isReceipts = false } = {}) {
-    const printWindow = window.open("", "_blank");
-    if (!printWindow) {
-      notify("O navegador bloqueou a janela de impressão. Permita pop-ups para este site e tente novamente.");
+  function printWithHiddenIframe(html) {
+    const existing = document.querySelector("#print-fallback-frame");
+    if (existing) existing.remove();
+    const iframe = document.createElement("iframe");
+    iframe.id = "print-fallback-frame";
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    document.body.appendChild(iframe);
+    const frameDoc = iframe.contentWindow?.document;
+    if (!frameDoc) {
+      notify("Não foi possível abrir a impressão neste navegador.");
       return;
     }
+    frameDoc.open();
+    frameDoc.write(html);
+    frameDoc.close();
+    setTimeout(() => {
+      try {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+      } catch {
+        notify("Não foi possível iniciar a impressão.");
+      }
+    }, 250);
+  }
+
+  function printDocument(title, content, { isReceipts = false } = {}) {
     const toolbar = isReceipts
       ? '<div class="print-toolbar"><span>Visualização de impressão · até <strong>4 recibos por folha A4</strong></span><button type="button" onclick="window.print()">Imprimir / Salvar PDF</button></div>'
       : "";
-    printWindow.document.open();
-    printWindow.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${escapeHTML(title)}</title><style>
+    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${escapeHTML(title)}</title><style>
       @page{size:A4 portrait;margin:8mm 10mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:10.5px;line-height:1.3}
       .print-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;max-width:210mm;margin:0 auto 10px;padding:10px 14px;background:#193b32;color:#fff;border-radius:8px;font-size:12px}
       .print-toolbar button{border:0;background:#fff;color:#193b32;font-weight:bold;padding:7px 14px;border-radius:6px;cursor:pointer}
@@ -1213,8 +1387,35 @@
       .report h1{font-size:21px;margin:0 0 5px}.report p{color:#444}.report table{width:100%;border-collapse:collapse;font-size:11px}.report th,.report td{padding:7px 8px;border:1px solid #ccc;text-align:left}.report th{background:#f0f2f0}.report td.num,.report th.num{text-align:right}.report .total{font-weight:bold}.report .metrics{display:flex;gap:12px;margin:14px 0}.report .metrics div{border:1px solid #ccc;padding:9px;flex:1}.report .metrics strong{display:block;font-size:15px;margin-top:4px}
       @media screen{body{padding:14px;background:#dfe4e1}.receipt-page{width:210mm;min-height:297mm;padding:8mm 10mm;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.12);margin:0 auto 16px}.report{max-width:190mm;margin:0 auto;background:#fff;padding:16px;border-radius:8px}}
       @media print{body{background:#fff;padding:0}.print-toolbar{display:none}.receipt-page{width:190mm;min-height:0;padding:0;margin:0;box-shadow:none}.report{break-after:page}}
-    </style></head><body>${toolbar}${content}<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),250));<\/script></body></html>`);
-    printWindow.document.close();
+    </style></head><body>${toolbar}${content}</body></html>`;
+
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      printWithHiddenIframe(html);
+      return;
+    }
+    try {
+      printWindow.document.open();
+      printWindow.document.write(html);
+      printWindow.document.close();
+      const triggerPrint = () => {
+        setTimeout(() => {
+          try {
+            printWindow.focus();
+            printWindow.print();
+          } catch {
+            // Ignored if window was closed by user
+          }
+        }, 250);
+      };
+      if (printWindow.document.readyState === "complete") {
+        triggerPrint();
+      } else {
+        printWindow.addEventListener("load", triggerPrint, { once: true });
+      }
+    } catch {
+      printWithHiddenIframe(html);
+    }
   }
 
   function receiptMarkup(receipt) {
@@ -2145,6 +2346,30 @@
       return;
     }
 
+    const logoutBtn = event.target.closest("[data-logout]");
+    if (logoutBtn) {
+      await fetch("/api/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+      authState.username = null;
+      authState.syncStatus = "idle";
+      authState.error = "";
+      render();
+      return;
+    }
+
+    const syncLocalBtn = event.target.closest("[data-sync-local-cloud]");
+    if (syncLocalBtn) {
+      if (!window.confirm("Substituir os dados da nuvem pelos dados salvos neste navegador?")) return;
+      await syncLocalBackupToCloud();
+      return;
+    }
+
+    const dismissSyncBtn = event.target.closest("[data-dismiss-local-sync]");
+    if (dismissSyncBtn) {
+      localSyncDismissed = true;
+      render();
+      return;
+    }
+
     const resetBtn = event.target.closest("[data-reset-store]");
     if (resetBtn) {
       if (!window.confirm("Restaurar os dados iniciais de novembro de 2026? Isso apagará funcionários adicionados, valores e recibos atuais neste navegador.")) return;
@@ -2296,6 +2521,45 @@
   });
 
   document.addEventListener("submit", async (event) => {
+    if (event.target.matches("#login-form")) {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      const username = String(data.get("username") || "").trim();
+      const password = String(data.get("password") || "");
+      authState.submitting = true;
+      authState.error = "";
+      render();
+      try {
+        const response = await fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ username, password }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          authState.error = payload.error || "Usuário ou senha inválidos.";
+          authState.submitting = false;
+          render();
+          return;
+        }
+        authState.username = payload.username || username.toLowerCase();
+        authState.syncStatus = "saved";
+        authState.error = "";
+        authState.submitting = false;
+        if (payload.data) {
+          store = sanitizeStore(payload.data);
+        }
+        render();
+        notify(`Bem-vindo, ${authState.username}!`);
+      } catch {
+        authState.error = "Erro de conexão ao tentar entrar.";
+        authState.submitting = false;
+        render();
+      }
+      return;
+    }
+
     if (event.target.matches("#team-rates-form")) {
       event.preventDefault();
       const data = new FormData(event.target);
@@ -2439,5 +2703,5 @@
     closeCellPopover();
   }, true);
 
-  render();
+  checkSession();
 })();
