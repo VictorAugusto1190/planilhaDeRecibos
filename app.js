@@ -11,7 +11,7 @@
   const SLIM_CNPJ = "54.363.213/0001-07";
   const MOMENTUM_CLUBS = [
     { id: "nv1", enterprise: "Ninho Verde I Eco Residence", clubName: "Clube de Campo Ninho Verde I", city: "Porangaba", cnpj: SLIM_CNPJ },
-    { id: "nv2-campo", enterprise: "Ninho Verde II Eco Residence", clubName: "Clube de Campo Ninho Verde II", city: "Pardinho", cnpj: SLIM_CNPJ },
+    { id: "nv2-campo", enterprise: "Ninho Verde II Eco Residence", clubName: "Clube de Campo Ninho Verde II", city: "Pardinho", cnpj: "32.129.295/0001-97", defaultPayer: "ANDRIEA CLEMENTE DA SILA SEVERINI" },
     { id: "nv2-sabias", enterprise: "Ninho Verde II Eco Residence", clubName: "Clube Sabiás", city: "Pardinho", cnpj: SLIM_CNPJ },
     { id: "rsc1-solemar", enterprise: "Riviera de Santa Cristina I", clubName: "Clube Solemar", city: "Itaí", cnpj: SLIM_CNPJ },
     { id: "rsc1-iate", enterprise: "Riviera de Santa Cristina I", clubName: "Iate Clube I", city: "Itaí", cnpj: SLIM_CNPJ },
@@ -2875,7 +2875,7 @@
       const club = MOMENTUM_CLUBS.find((entry) => entry.id === event.target.value);
       admFormDraft.presetId = event.target.value;
       if (club) {
-        const defaultPayer = `SLIM - ${club.clubName}`;
+        const defaultPayer = club.defaultPayer || `SLIM - ${club.clubName}`;
         admFormDraft.enterprise = club.enterprise;
         admFormDraft.clubName = club.clubName;
         admFormDraft.city = club.city;
