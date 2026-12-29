@@ -5,6 +5,7 @@
   const CLOUD_CACHE_KEY = "planilhaDeRecibos_cloud_v1";
   const SYNCED_FLAG_KEY = "planilhaDeRecibos_cloud_synced";
   const PENDING_SYNC_KEY = "planilhaDeRecibos_pending_cloud";
+  const SCHEDULE_HEIGHT_KEY = "planilhaDeRecibos_schedule_height";
   const DEFAULT_PAYER = "ANDRIEA CLEMENTE DA SILA SEVERINI";
   const COMPANY_PASSWORD_HASH = "44c59909f17c296d6f2ec4a53efac3a951add75aa67616d9c5d9d2f5fbb44f04"; // senha: 2112
   const MOMENTUM_CNPJ = "47.686.555/0001-00";
@@ -88,6 +89,8 @@
   let selectedPrintIds = new Set();
   let scheduleQuery = "";
   let scheduleMode = "quick";
+  let scheduleExpanded = false;
+  let scheduleResizeObserver = null;
   let teamQuery = "";
   let toastTimer;
   let cellPopoverState = null;
@@ -1023,6 +1026,28 @@
       ? '<div class="sync-banner"><span>Encontramos dados salvos localmente neste navegador. Deseja enviá-los para o banco de dados na nuvem?</span><div class="actions"><button class="btn small" type="button" data-sync-local-cloud>Enviar dados deste navegador para a nuvem</button><button class="btn outline small" type="button" data-dismiss-local-sync>Agora não</button></div></div>'
       : "";
     app.innerHTML = `${conflictBanner}${syncBanner}${(views[page] || renderSchedule)()}`;
+    observeScheduleResize();
+  }
+
+  function observeScheduleResize() {
+    if (scheduleResizeObserver) {
+      scheduleResizeObserver.disconnect();
+      scheduleResizeObserver = null;
+    }
+    const wrap = document.querySelector(".schedule-wrap");
+    if (!wrap || scheduleExpanded || typeof ResizeObserver === "undefined") return;
+    let initial = true;
+    scheduleResizeObserver = new ResizeObserver((entries) => {
+      if (initial) {
+        initial = false;
+        return;
+      }
+      const height = Math.round(entries[0]?.contentRect?.height || 0);
+      if (height >= 220) {
+        localStorage.setItem(SCHEDULE_HEIGHT_KEY, String(height));
+      }
+    });
+    scheduleResizeObserver.observe(wrap);
   }
 
   function pageHeader(title, subtitle, actions = "") {
@@ -1182,8 +1207,13 @@
     const clearMonthBtn = hasClearableMonth
       ? '<button class="btn outline small" type="button" data-clear-month>Limpar mês</button>'
       : "";
+    const savedHeight = Number.parseInt(localStorage.getItem(SCHEDULE_HEIGHT_KEY) || "", 10);
+    const wrapStyle = !scheduleExpanded && Number.isFinite(savedHeight) && savedHeight >= 220
+      ? ` style="height:${savedHeight}px"`
+      : "";
+    const expandBtn = `<button class="btn outline small" type="button" data-toggle-schedule-expand title="Alternar entre altura ajustável e tabela expandida">${scheduleExpanded ? "Altura ajustável" : "Expandir tudo"}</button>`;
     const modeSwitch = `<div class="mode-switch" role="group" aria-label="Modo de edição da escala"><button type="button" class="mode-btn ${scheduleMode === "quick" ? "active" : ""}" data-schedule-mode="quick" title="Clique alterna rápido entre D, N, DN e folga">Clique rápido (D/N/DN)</button><button type="button" class="mode-btn ${scheduleMode === "hours" ? "active" : ""}" data-schedule-mode="hours" title="Clique abre a caixinha de Turno + Horas">Modo +Horas</button></div>`;
-    return `${top}${editingBanner}${warning}<section class="card section"><div class="section-head"><div><h2>Turnos e horas da equipe</h2><p>Clique rápido alterna <strong>D</strong> → <strong>N</strong> → <strong>DN</strong> → folga. Use <strong>botão direito</strong> ou <strong>Modo +Horas</strong> para somar horas extras (ex.: D + 1h) ou lançar horas avulsas.</p></div><div class="shift-legend"><span class="legend-item"><i class="legend-dot day">D</i> Dia</span><span class="legend-item"><i class="legend-dot night">N</i> Noite</span><span class="legend-item"><i class="legend-dot double">DN</i> Dobra</span><span class="legend-item"><i class="legend-dot hours">1h</i> Horas</span><span class="legend-item"><i class="legend-dot billed">•</i> Com recibo</span></div></div><div class="toolbar"><input class="search-input" type="search" data-schedule-search value="${escapeHTML(scheduleQuery)}" placeholder="Filtrar por nome ou função..." aria-label="Filtrar escala por nome ou função"><div class="actions">${modeSwitch}<span class="helper" style="margin:0">${store.people.length} funcionário(s)</span>${clearMonthBtn}</div></div><div class="schedule-wrap"><table class="schedule"><thead><tr><th class="person-col">Funcionário / função</th>${header}<th>Valor</th></tr></thead><tbody data-schedule-body>${scheduleRowsMarkup()}</tbody></table></div><p class="helper">Dica: clique com o botão direito em qualquer célula (ou ative o <strong>Modo +Horas</strong>) para incluir horas extras na diária ou lançar apenas horas trabalhadas. Células com ponto verde já possuem recibo emitido.</p></section>`;
+    return `${top}${editingBanner}${warning}<section class="card section"><div class="section-head"><div><h2>Turnos e horas da equipe</h2><p>Clique rápido alterna <strong>D</strong> → <strong>N</strong> → <strong>DN</strong> → folga. Use <strong>botão direito</strong> ou <strong>Modo +Horas</strong> para somar horas extras (ex.: D + 1h) ou lançar horas avulsas.</p></div><div class="shift-legend"><span class="legend-item"><i class="legend-dot day">D</i> Dia</span><span class="legend-item"><i class="legend-dot night">N</i> Noite</span><span class="legend-item"><i class="legend-dot double">DN</i> Dobra</span><span class="legend-item"><i class="legend-dot hours">1h</i> Horas</span><span class="legend-item"><i class="legend-dot billed">•</i> Com recibo</span></div></div><div class="toolbar"><input class="search-input" type="search" data-schedule-search value="${escapeHTML(scheduleQuery)}" placeholder="Filtrar por nome ou função..." aria-label="Filtrar escala por nome ou função"><div class="actions">${modeSwitch}${expandBtn}<span class="helper" style="margin:0">${store.people.length} funcionário(s)</span>${clearMonthBtn}</div></div><div class="schedule-wrap ${scheduleExpanded ? "expanded" : ""}"${wrapStyle}><table class="schedule"><thead><tr><th class="person-col">Funcionário / função</th>${header}<th>Valor</th></tr></thead><tbody data-schedule-body>${scheduleRowsMarkup()}</tbody></table></div><p class="helper">Dica: arraste a borda inferior direita da tabela para ajustar a altura da escala como preferir. Clique com o botão direito em qualquer célula (ou ative o <strong>Modo +Horas</strong>) para incluir horas extras ou lançar horas trabalhadas.</p></section>`;
   }
 
   function renderSummary() {
@@ -2640,6 +2670,13 @@
     if (exportBackupBtn) {
       downloadFile(`escala-recibos-backup-${localDateString()}.json`, JSON.stringify(store, null, 2), "application/json");
       notify("Backup JSON exportado.");
+      return;
+    }
+
+    const toggleExpandBtn = event.target.closest("[data-toggle-schedule-expand]");
+    if (toggleExpandBtn) {
+      scheduleExpanded = !scheduleExpanded;
+      render();
       return;
     }
 

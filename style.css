@@ -468,7 +468,15 @@ h3 {
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 10px;
-  max-height: 68vh;
+  height: 68vh;
+  min-height: 220px;
+  max-height: none;
+  resize: vertical;
+}
+
+.schedule-wrap.expanded {
+  height: auto !important;
+  resize: none;
 }
 
 .schedule {
