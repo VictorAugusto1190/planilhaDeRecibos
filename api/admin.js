@@ -6,13 +6,8 @@ import {
   hashPassword,
 } from "./_db.js";
 
-function formatPayerLine(cessionario, cnpj) {
-  const cleanName = String(cessionario || "").trim();
-  const cleanCnpj = String(cnpj || "").trim();
-  if (cleanName && cleanCnpj) return `${cleanName} · CNPJ ${cleanCnpj}`;
-  if (cleanName) return cleanName;
-  if (cleanCnpj) return `CNPJ ${cleanCnpj}`;
-  return "";
+function formatPayerLine(cessionario) {
+  return String(cessionario || "").trim();
 }
 
 export default async function handler(req, res) {
@@ -88,7 +83,7 @@ export default async function handler(req, res) {
         const clubName = String(body.clubName || "").trim();
         const enterprise = String(body.enterprise || "").trim();
         const city = String(body.city || "").trim() || "Pardinho";
-        const payer = formatPayerLine(cessionario, cnpj) || enterprise || clubName;
+        const payer = formatPayerLine(cessionario) || enterprise || clubName;
         const seedMode = body.seedMode === "template" ? "template" : "empty";
 
         const initialData = buildTemplateStore({
@@ -124,7 +119,7 @@ export default async function handler(req, res) {
         const clubName = String(body.clubName || "").trim();
         const enterprise = String(body.enterprise || "").trim();
         const city = String(body.city || "").trim() || existing[0].data?.settings?.city || "Pardinho";
-        const payer = formatPayerLine(cessionario, cnpj) || existing[0].data?.settings?.payer || "";
+        const payer = formatPayerLine(cessionario) || existing[0].data?.settings?.payer || "";
 
         const nextData = {
           ...(existing[0].data || {}),

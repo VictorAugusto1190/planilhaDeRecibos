@@ -2875,7 +2875,7 @@
       const club = MOMENTUM_CLUBS.find((entry) => entry.id === event.target.value);
       admFormDraft.presetId = event.target.value;
       if (club) {
-        const defaultPayer = `SLIM - ${club.clubName} (${club.enterprise})`;
+        const defaultPayer = `SLIM - ${club.clubName}`;
         admFormDraft.enterprise = club.enterprise;
         admFormDraft.clubName = club.clubName;
         admFormDraft.city = club.city;
