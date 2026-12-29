@@ -7,7 +7,7 @@
   const PENDING_SYNC_KEY = "planilhaDeRecibos_pending_cloud";
   const SCHEDULE_HEIGHT_KEY = "planilhaDeRecibos_schedule_height";
   const DEFAULT_PAYER = "ANDRIEA CLEMENTE DA SILA SEVERINI";
-  const COMPANY_PASSWORD_HASH = "44c59909f17c296d6f2ec4a53efac3a951add75aa67616d9c5d9d2f5fbb44f04"; // senha: 2112
+  const COMPANY_PASSWORD_HASH = "b982cd9a7bb9e8b2789284f180d809b1b8b037e305350e459b6e1926f6a68731"; // senha: adm2026
   const MOMENTUM_CNPJ = "47.686.555/0001-00";
   const SLIM_CNPJ = "54.363.213/0001-07";
   const MOMENTUM_CLUBS = [
