@@ -2875,16 +2875,19 @@
       const club = MOMENTUM_CLUBS.find((entry) => entry.id === event.target.value);
       admFormDraft.presetId = event.target.value;
       if (club) {
+        const defaultPayer = `SLIM - ${club.clubName} (${club.enterprise})`;
         admFormDraft.enterprise = club.enterprise;
         admFormDraft.clubName = club.clubName;
         admFormDraft.city = club.city;
-        if (!admFormDraft.cnpj) admFormDraft.cnpj = club.cnpj;
+        admFormDraft.cessionario = defaultPayer;
+        admFormDraft.cnpj = club.cnpj;
         const form = document.querySelector("#adm-user-form");
         if (form) {
           form.elements.enterprise.value = club.enterprise;
           form.elements.clubName.value = club.clubName;
           form.elements.city.value = club.city;
-          if (!form.elements.cnpj.value.trim()) form.elements.cnpj.value = club.cnpj;
+          form.elements.cessionario.value = defaultPayer;
+          form.elements.cnpj.value = club.cnpj;
         }
       }
       return;
