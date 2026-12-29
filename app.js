@@ -422,6 +422,39 @@
     authStatusNode.innerHTML = `<span class="sync-badge ${syncClass}">${escapeHTML(syncText)}</span><span class="user-pill">${escapeHTML(authState.username)}${roleBadge}</span><button class="btn outline small" type="button" data-logout>Sair</button>`;
   }
 
+  let admLastLookedUpCnpj = "";
+
+  async function lookupAdmCnpj(rawValue) {
+    const digits = String(rawValue || "").replace(/\D/g, "");
+    if (digits.length !== 14) return false;
+    admLastLookedUpCnpj = digits;
+    notify("Consultando CNPJ...");
+    try {
+      const response = await fetch(`/api/cnpj?cnpj=${encodeURIComponent(digits)}`, { credentials: "same-origin" });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.razaoSocial) {
+        notify(payload.error || "CNPJ não encontrado.");
+        return false;
+      }
+      admFormDraft.cnpj = payload.cnpj || rawValue;
+      admFormDraft.cessionario = payload.razaoSocial;
+      const form = document.querySelector("#adm-user-form");
+      if (form) {
+        form.elements.cnpj.value = admFormDraft.cnpj;
+        form.elements.cessionario.value = payload.razaoSocial;
+        if (!admFormDraft.presetId && payload.cidade && !form.elements.city.value.trim()) {
+          admFormDraft.city = payload.cidade;
+          form.elements.city.value = payload.cidade;
+        }
+      }
+      notify(`CNPJ encontrado: ${payload.razaoSocial}`);
+      return true;
+    } catch {
+      notify("Erro ao consultar CNPJ.");
+      return false;
+    }
+  }
+
   async function loadAdminUsers() {
     if (authState.role !== "adm") return;
     admLoading = true;
@@ -1506,8 +1539,11 @@
             <input id="adm-cessionario" name="cessionario" value="${escapeHTML(admFormDraft.cessionario)}" placeholder="Ex.: ANDREIA CLEMENTE DA SILVA SEVERINI LTDA" required>
           </div>
           <div class="field">
-            <label for="adm-cnpj">CNPJ do Cessionário (opcional)</label>
-            <input id="adm-cnpj" name="cnpj" value="${escapeHTML(admFormDraft.cnpj)}" placeholder="00.000.000/0001-00">
+            <label for="adm-cnpj">CNPJ do Cessionário (digite 14 dígitos para buscar o nome)</label>
+            <div class="password-field-row">
+              <input id="adm-cnpj" name="cnpj" data-adm-cnpj value="${escapeHTML(admFormDraft.cnpj)}" placeholder="00.000.000/0001-00">
+              <button class="btn outline small" type="button" data-adm-lookup-cnpj>Buscar</button>
+            </div>
           </div>
           <div class="field">
             <label for="adm-username">Usuário de login *</label>
@@ -2607,6 +2643,18 @@
       return;
     }
 
+    const admLookupBtn = event.target.closest("[data-adm-lookup-cnpj]");
+    if (admLookupBtn) {
+      const input = document.querySelector("#adm-cnpj");
+      const digits = String(input?.value || "").replace(/\D/g, "");
+      if (digits.length !== 14) {
+        notify("Digite os 14 números do CNPJ para buscar.");
+        return;
+      }
+      await lookupAdmCnpj(digits);
+      return;
+    }
+
     const admRefreshBtn = event.target.closest("[data-adm-refresh]");
     if (admRefreshBtn) {
       await loadAdminUsers();
@@ -2784,6 +2832,13 @@
   });
 
   document.addEventListener("input", (event) => {
+    if (event.target.matches("[data-adm-cnpj]")) {
+      const digits = String(event.target.value || "").replace(/\D/g, "");
+      if (digits.length === 14 && digits !== admLastLookedUpCnpj) {
+        lookupAdmCnpj(digits);
+      }
+      return;
+    }
     if (event.target.matches("[data-pop-hours]") && cellPopoverState) {
       cellPopoverState.hours = clampDayHours(event.target.value);
       refreshCellPopoverUI();
