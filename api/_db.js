@@ -236,6 +236,19 @@ export async function ensureSchemaAndSeed(sql) {
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS app_store_history (
+          id BIGSERIAL PRIMARY KEY,
+          username TEXT NOT NULL,
+          data JSONB NOT NULL,
+          reason TEXT NOT NULL DEFAULT 'auto',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+      await sql`
+        CREATE INDEX IF NOT EXISTS idx_app_store_history_user_created
+        ON app_store_history (username, created_at DESC)
+      `;
       const initialData = buildMarcosInitialStore();
       const marcosHash = hashPassword("2112");
       await sql`

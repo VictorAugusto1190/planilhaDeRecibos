@@ -48,6 +48,21 @@ export default async function handler(req, res) {
       if (!updated.length) {
         return res.status(404).json({ error: "Usuário não encontrado." });
       }
+      const reason = String(body?.reason || "auto").slice(0, 64);
+      await sql`
+        INSERT INTO app_store_history (username, data, reason)
+        VALUES (${username}, ${JSON.stringify(data)}::jsonb, ${reason})
+      `;
+      await sql`
+        DELETE FROM app_store_history
+        WHERE username = ${username}
+          AND id NOT IN (
+            SELECT id FROM app_store_history
+            WHERE username = ${username}
+            ORDER BY created_at DESC, id DESC
+            LIMIT 30
+          )
+      `;
       return res.status(200).json({ ok: true, updatedAt: updated[0].updated_at });
     }
 

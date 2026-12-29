@@ -4,6 +4,7 @@
   const STORAGE_KEY = "planilhaDeRecibos_v1";
   const CLOUD_CACHE_KEY = "planilhaDeRecibos_cloud_v1";
   const SYNCED_FLAG_KEY = "planilhaDeRecibos_cloud_synced";
+  const PENDING_SYNC_KEY = "planilhaDeRecibos_pending_cloud";
   const DEFAULT_PAYER = "ANDRIEA CLEMENTE DA SILA SEVERINI";
   const COMPANY_PASSWORD_HASH = "6738f337ce834bd99676ee7f396a0e3cfed44ce303589095aff72c63f12c792c";
   const LEGACY_LUCAS_SEED_SHIFT = "seed-24|2026-11-30";
@@ -74,6 +75,8 @@
   let toastTimer;
   let cellPopoverState = null;
   let cloudSaveTimer = null;
+  let cloudRetryTimer = null;
+  let cloudRetryCount = 0;
   let localSyncDismissed = false;
   let authState = {
     checking: true,
@@ -329,11 +332,19 @@
     }
   }
 
-  function saveStore({ syncCloud = true } = {}) {
+  function saveStore({ syncCloud = true, immediate = false, reason = "auto" } = {}) {
     try {
       const targetKey = authState.username ? CLOUD_CACHE_KEY : STORAGE_KEY;
       localStorage.setItem(targetKey, JSON.stringify(store));
-      if (syncCloud && authState.username) scheduleCloudSave();
+      if (syncCloud && authState.username) {
+        localStorage.setItem(PENDING_SYNC_KEY, "1");
+        if (immediate) {
+          clearTimeout(cloudSaveTimer);
+          pushStoreToCloud(store, { reason });
+        } else {
+          scheduleCloudSave(reason);
+        }
+      }
       return true;
     } catch (error) {
       notify("Falha ao salvar. Verifique o espaço disponível no navegador.");
@@ -375,8 +386,10 @@
     authStatusNode.innerHTML = `<span class="sync-badge ${syncClass}">${escapeHTML(syncText)}</span><span class="user-pill">${escapeHTML(authState.username)}</span><button class="btn outline small" type="button" data-logout>Sair</button>`;
   }
 
-  async function pushStoreToCloud(payload = store) {
+  async function pushStoreToCloud(payload = store, { keepalive = false, reason = "auto" } = {}) {
     if (!authState.username) return false;
+    clearTimeout(cloudSaveTimer);
+    clearTimeout(cloudRetryTimer);
     authState.syncStatus = "saving";
     renderAuthHeader();
     try {
@@ -384,7 +397,8 @@
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ data: payload }),
+        keepalive,
+        body: JSON.stringify({ data: payload, reason }),
       });
       if (response.status === 401) {
         authState.username = null;
@@ -394,24 +408,35 @@
         return false;
       }
       if (!response.ok) throw new Error("Falha ao salvar");
+      cloudRetryCount = 0;
+      localStorage.removeItem(PENDING_SYNC_KEY);
       authState.syncStatus = "saved";
       renderAuthHeader();
       return true;
     } catch {
       authState.syncStatus = "error";
       renderAuthHeader();
+      if (!keepalive && cloudRetryCount < 3) {
+        cloudRetryCount += 1;
+        notify("Falha momentânea ao salvar na nuvem. Tentando novamente...");
+        cloudRetryTimer = setTimeout(() => {
+          pushStoreToCloud(store, { reason: "retry" });
+        }, 2000 * cloudRetryCount);
+      } else if (!keepalive) {
+        notify("Atenção: não foi possível salvar na nuvem. Verifique sua conexão.");
+      }
       return false;
     }
   }
 
-  function scheduleCloudSave() {
+  function scheduleCloudSave(reason = "auto") {
     if (!authState.username) return;
     authState.syncStatus = "saving";
     renderAuthHeader();
     clearTimeout(cloudSaveTimer);
     cloudSaveTimer = setTimeout(() => {
-      pushStoreToCloud(store);
-    }, 300);
+      pushStoreToCloud(store, { reason });
+    }, 150);
   }
 
   async function checkSession() {
@@ -424,7 +449,17 @@
         authState.username = payload.username || "marcos";
         authState.syncStatus = "saved";
         authState.error = "";
-        if (payload.data) {
+        const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
+        const pendingCached = hasPending ? localStorage.getItem(CLOUD_CACHE_KEY) : null;
+        if (pendingCached) {
+          try {
+            store = sanitizeStore(JSON.parse(pendingCached));
+            await pushStoreToCloud(store, { reason: "recover-pending" });
+            notify("Alterações pendentes enviadas para a nuvem.");
+          } catch {
+            if (payload.data) store = sanitizeStore(payload.data);
+          }
+        } else if (payload.data) {
           store = sanitizeStore(payload.data);
           saveStore({ syncCloud: false });
         }
@@ -1647,13 +1682,23 @@
     return updated;
   }
 
+  function nextAvailableReceiptNo() {
+    const usedNumbers = new Set(store.receipts.map((entry) => Number(entry.number)));
+    let candidate = Math.max(1, Number.parseInt(store.nextReceiptNo, 10) || 1);
+    while (usedNumbers.has(candidate)) {
+      candidate += 1;
+    }
+    return candidate;
+  }
+
   function issueReceiptForPerson(person, shifts, { reason, date, city }) {
     const normalizedShifts = normalizeReceiptShifts(person?.id, shifts);
     const amount = roundMoney(normalizedShifts.reduce((sum, shift) => sum + shiftAmount(person, shift.type, shift.hours), 0));
     if (!person || !normalizedShifts.length || amount <= 0) return null;
+    const receiptNumber = nextAvailableReceiptNo();
     const receipt = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      number: store.nextReceiptNo,
+      number: receiptNumber,
       personId: person.id,
       personName: person.name,
       role: person.role,
@@ -1668,7 +1713,7 @@
       shifts: normalizedShifts,
     };
     store.receipts.push(receipt);
-    store.nextReceiptNo += 1;
+    store.nextReceiptNo = receiptNumber + 1;
     return receipt;
   }
 
@@ -2663,9 +2708,9 @@
         store.people.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, ...values });
       }
       store.people = sortPeople(store.people);
-      if (saveStore()) {
+      if (saveStore({ immediate: true, reason: id ? "edit-person" : "add-person" })) {
         render();
-        notify(id ? "Funcionário atualizado." : "Funcionário cadastrado.");
+        notify(id ? "Funcionário atualizado e salvo na nuvem." : "Funcionário cadastrado e salvo na nuvem.");
       }
     }
 
@@ -2737,7 +2782,7 @@
       receiptDraft.checkedIds = null;
       receiptDraft.customReason = false;
       receiptDraft.periodKey = "";
-      if (saveStore()) {
+      if (saveStore({ immediate: true, reason: existingEditing ? "edit-receipt" : "issue-receipt" })) {
         selectedReceiptId = receipt.id;
         selectedPrintIds.add(receipt.id);
         render();
@@ -2756,6 +2801,18 @@
     if (pop && pop.contains(event.target)) return;
     closeCellPopover();
   }, true);
+
+  window.addEventListener("pagehide", () => {
+    if (authState.username && localStorage.getItem(PENDING_SYNC_KEY) === "1") {
+      pushStoreToCloud(store, { keepalive: true, reason: "pagehide" });
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && authState.username && localStorage.getItem(PENDING_SYNC_KEY) === "1") {
+      pushStoreToCloud(store, { keepalive: true, reason: "hidden" });
+    }
+  });
 
   checkSession();
 })();
