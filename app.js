@@ -555,6 +555,9 @@
   async function refreshFromCloudIfIdle() {
     if (!authState.username || cloudSaveInFlight || cloudConflict) return;
     if (localStorage.getItem(PENDING_SYNC_KEY) === "1") return;
+    if (authState.role === "adm" && page === "adm") {
+      loadAdminUsers();
+    }
     try {
       const response = await fetch("/api/store", { credentials: "same-origin" });
       if (!response.ok) return;
@@ -2326,7 +2329,11 @@
     if (pageButton) {
       event.preventDefault();
       page = pageButton.dataset.page;
-      render();
+      if (page === "adm" && authState.role === "adm") {
+        loadAdminUsers();
+      } else {
+        render();
+      }
       return;
     }
 
