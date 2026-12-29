@@ -52,9 +52,10 @@ export default async function handler(req, res) {
         if (!currentRows.length) {
           return res.status(404).json({ error: "Usuário não encontrado." });
         }
-        const currentIso = new Date(currentRows[0].updated_at).toISOString();
-        const expectedIso = new Date(expectedUpdatedAt).toISOString();
-        if (currentIso !== expectedIso) {
+        const currentMs = new Date(currentRows[0].updated_at).getTime();
+        const expectedDate = new Date(expectedUpdatedAt);
+        const expectedMs = expectedDate.getTime();
+        if (!Number.isNaN(expectedMs) && currentMs !== expectedMs) {
           return res.status(409).json({
             error: "Conflito: outro navegador ou aba salvou alterações mais recentes.",
             serverUpdatedAt: currentRows[0].updated_at,

@@ -1019,7 +1019,7 @@
     const conflictBanner = cloudConflict
       ? '<div class="warn-box" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span><strong>Conflito de edição:</strong> outro navegador ou aba salvou alterações mais recentes no banco de dados. Clique ao lado para carregar a versão mais recente antes de continuar.</span><button class="btn small" type="button" data-pull-cloud-now>Carregar dados mais recentes</button></div>'
       : "";
-    const syncBanner = !localSyncDismissed && hasLocalBrowserBackup()
+    const syncBanner = authState.role !== "adm" && !localSyncDismissed && hasLocalBrowserBackup()
       ? '<div class="sync-banner"><span>Encontramos dados salvos localmente neste navegador. Deseja enviá-los para o banco de dados na nuvem?</span><div class="actions"><button class="btn small" type="button" data-sync-local-cloud>Enviar dados deste navegador para a nuvem</button><button class="btn outline small" type="button" data-dismiss-local-sync>Agora não</button></div></div>'
       : "";
     app.innerHTML = `${conflictBanner}${syncBanner}${(views[page] || renderSchedule)()}`;
@@ -2665,6 +2665,7 @@
     const admCancelBtn = event.target.closest("[data-adm-cancel-edit]");
     if (admCancelBtn) {
       admEditingUsername = "";
+      admLastLookedUpCnpj = "";
       admFormDraft = { presetId: "", enterprise: "", clubName: "", city: "Pardinho", cessionario: "", cnpj: "" };
       render();
       return;
@@ -2675,6 +2676,7 @@
       const target = admUsers.find((entry) => entry.username === admEditBtn.dataset.admEditUser);
       if (!target) return;
       admEditingUsername = target.username;
+      admLastLookedUpCnpj = "";
       const cleanCessionario = String(target.payer || "").replace(/\s*·\s*CNPJ\s*.*$/i, "").trim();
       admFormDraft = {
         presetId: "",
@@ -2712,6 +2714,9 @@
 
     const logoutBtn = event.target.closest("[data-logout]");
     if (logoutBtn) {
+      if (authState.username && localStorage.getItem(PENDING_SYNC_KEY) === "1") {
+        await pushStoreToCloud(store, { reason: "logout" });
+      }
       await fetch("/api/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
       authState.username = null;
       authState.role = "user";
@@ -2719,6 +2724,7 @@
       authState.error = "";
       admUsers = [];
       admEditingUsername = "";
+      admLastLookedUpCnpj = "";
       render();
       return;
     }
@@ -3071,6 +3077,7 @@
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) return notify(payload.error || "Erro ao salvar usuário.");
         admEditingUsername = "";
+        admLastLookedUpCnpj = "";
         admFormDraft = { presetId: "", enterprise: "", clubName: "", city: "Pardinho", cessionario: "", cnpj: "" };
         await loadAdminUsers();
         notify(mode === "update" ? `Usuário "${username}" atualizado!` : `Usuário "${username}" criado com sucesso!`);
