@@ -1530,3 +1530,31 @@ h3 {
   color: #193b32;
   font-size: 12px;
 }
+
+.badge-role {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: #e6efe9;
+  color: var(--green);
+}
+
+.badge-role.adm {
+  background: #193b32;
+  color: #fff;
+}
+
+.adm-info-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f5f8f5;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink);
+  margin-bottom: 14px;
+  line-height: 1.5;
+}

@@ -24,7 +24,7 @@ export default async function handler(req, res) {
     await ensureSchemaAndSeed(sql);
 
     const rows = await sql`
-      SELECT username, password_hash, data, updated_at
+      SELECT username, role, password_hash, data, updated_at
       FROM app_stores
       WHERE username = ${username}
       LIMIT 1
@@ -38,6 +38,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       ok: true,
       username: rows[0].username,
+      role: rows[0].role || "user",
       data: rows[0].data,
       updatedAt: rows[0].updated_at,
     });

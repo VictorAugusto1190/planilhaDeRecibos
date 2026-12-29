@@ -16,7 +16,7 @@ export default async function handler(req, res) {
 
     if (req.method === "GET") {
       const rows = await sql`
-        SELECT username, data, updated_at
+        SELECT username, role, data, updated_at
         FROM app_stores
         WHERE username = ${username}
         LIMIT 1
@@ -27,6 +27,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         username: rows[0].username,
+        role: rows[0].role || "user",
         data: rows[0].data,
         updatedAt: rows[0].updated_at,
       });

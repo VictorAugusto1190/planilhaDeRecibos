@@ -225,6 +225,33 @@ export function clearSessionCookie(res) {
 
 let schemaReadyPromise = null;
 
+export function buildTemplateStore({
+  payer = DEFAULT_PAYER,
+  city = "Pardinho",
+  clubName = "",
+  enterprise = "",
+  cnpj = "",
+  empty = false,
+} = {}) {
+  const base = buildMarcosInitialStore();
+  return {
+    ...base,
+    people: empty ? [] : base.people,
+    shifts: empty ? {} : base.shifts,
+    hours: {},
+    receipts: [],
+    nextReceiptNo: empty ? 1 : 61,
+    settings: {
+      ...base.settings,
+      payer,
+      city,
+      clubName,
+      enterprise,
+      cnpj,
+    },
+  };
+}
+
 export async function ensureSchemaAndSeed(sql) {
   if (!schemaReadyPromise) {
     schemaReadyPromise = (async () => {
@@ -232,9 +259,14 @@ export async function ensureSchemaAndSeed(sql) {
         CREATE TABLE IF NOT EXISTS app_stores (
           username TEXT PRIMARY KEY,
           password_hash TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'user',
           data JSONB NOT NULL,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
+      `;
+      await sql`
+        ALTER TABLE app_stores
+        ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user'
       `;
       await sql`
         CREATE TABLE IF NOT EXISTS app_store_history (
@@ -252,9 +284,16 @@ export async function ensureSchemaAndSeed(sql) {
       const initialData = buildMarcosInitialStore();
       const marcosHash = hashPassword("2112");
       await sql`
-        INSERT INTO app_stores (username, password_hash, data)
-        VALUES (${"marcos"}, ${marcosHash}, ${JSON.stringify(initialData)}::jsonb)
+        INSERT INTO app_stores (username, password_hash, role, data)
+        VALUES (${"marcos"}, ${marcosHash}, ${"user"}, ${JSON.stringify(initialData)}::jsonb)
         ON CONFLICT (username) DO NOTHING
+      `;
+      const admData = buildTemplateStore({ payer: "MOMENTUM EMPREENDIMENTOS IMOBILIÁRIOS LTDA", city: "Pardinho", cnpj: "47.686.555/0001-00", empty: true });
+      const admHash = hashPassword("adm2026");
+      await sql`
+        INSERT INTO app_stores (username, password_hash, role, data)
+        VALUES (${"adm"}, ${admHash}, ${"adm"}, ${JSON.stringify(admData)}::jsonb)
+        ON CONFLICT (username) DO UPDATE SET role = 'adm'
       `;
     })().catch((err) => {
       schemaReadyPromise = null;

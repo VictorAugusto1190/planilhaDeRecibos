@@ -6,7 +6,24 @@
   const SYNCED_FLAG_KEY = "planilhaDeRecibos_cloud_synced";
   const PENDING_SYNC_KEY = "planilhaDeRecibos_pending_cloud";
   const DEFAULT_PAYER = "ANDRIEA CLEMENTE DA SILA SEVERINI";
-  const COMPANY_PASSWORD_HASH = "6738f337ce834bd99676ee7f396a0e3cfed44ce303589095aff72c63f12c792c";
+  const COMPANY_PASSWORD_HASH = "44c59909f17c296d6f2ec4a53efac3a951add75aa67616d9c5d9d2f5fbb44f04"; // senha: 2112
+  const MOMENTUM_CNPJ = "47.686.555/0001-00";
+  const SLIM_CNPJ = "54.363.213/0001-07";
+  const MOMENTUM_CLUBS = [
+    { id: "nv1", enterprise: "Ninho Verde I Eco Residence", clubName: "Clube de Campo Ninho Verde I", city: "Porangaba", cnpj: SLIM_CNPJ },
+    { id: "nv2-campo", enterprise: "Ninho Verde II Eco Residence", clubName: "Clube de Campo Ninho Verde II", city: "Pardinho", cnpj: SLIM_CNPJ },
+    { id: "nv2-sabias", enterprise: "Ninho Verde II Eco Residence", clubName: "Clube Sabiás", city: "Pardinho", cnpj: SLIM_CNPJ },
+    { id: "rsc1-solemar", enterprise: "Riviera de Santa Cristina I", clubName: "Clube Solemar", city: "Itaí", cnpj: SLIM_CNPJ },
+    { id: "rsc1-iate", enterprise: "Riviera de Santa Cristina I", clubName: "Iate Clube I", city: "Itaí", cnpj: SLIM_CNPJ },
+    { id: "rsc2-iate", enterprise: "Riviera de Santa Cristina II", clubName: "Iate Clube II", city: "Itaí", cnpj: SLIM_CNPJ },
+    { id: "rsc3-iate", enterprise: "Riviera de Santa Cristina III", clubName: "Iate Clube III", city: "Itaí", cnpj: SLIM_CNPJ },
+    { id: "rsc4-iate", enterprise: "Riviera de Santa Cristina IV", clubName: "Iate Clube IV", city: "Arandu", cnpj: SLIM_CNPJ },
+    { id: "rsc13-marina", enterprise: "Riviera de Santa Cristina XIII", clubName: "Clube Marina", city: "Paranapanema", cnpj: SLIM_CNPJ },
+    { id: "rsc13-iate", enterprise: "Riviera de Santa Cristina XIII", clubName: "Iate Clube XIII", city: "Paranapanema", cnpj: SLIM_CNPJ },
+    { id: "sb1", enterprise: "Santa Bárbara Resort Residence", clubName: "Clube de Campo Santa Bárbara I", city: "Águas de Santa Bárbara", cnpj: SLIM_CNPJ },
+    { id: "sb2", enterprise: "Santa Bárbara Resort Residence", clubName: "Clube de Campo Santa Bárbara II", city: "Águas de Santa Bárbara", cnpj: SLIM_CNPJ },
+    { id: "tsc5-jurumirim", enterprise: "Terras de Sta. Cristina V", clubName: "Clube Jurumirim", city: "Itaí", cnpj: SLIM_CNPJ },
+  ];
   const LEGACY_LUCAS_SEED_SHIFT = "seed-24|2026-11-30";
   const LUCAS_SEED_SHIFT = "seed-19|2026-11-30";
   const app = document.querySelector("#app");
@@ -85,9 +102,21 @@
   let authState = {
     checking: true,
     username: null,
+    role: "user",
     syncStatus: "idle",
     error: "",
     submitting: false,
+  };
+  let admUsers = [];
+  let admLoading = false;
+  let admEditingUsername = "";
+  let admFormDraft = {
+    presetId: "",
+    enterprise: "",
+    clubName: "",
+    city: "Pardinho",
+    cessionario: "",
+    cnpj: "",
   };
 
   let receiptDraft = {
@@ -372,6 +401,8 @@
 
   function renderAuthHeader() {
     if (tabsNav) tabsNav.style.display = authState.username ? "" : "none";
+    const admTab = document.querySelector('[data-page="adm"]');
+    if (admTab) admTab.hidden = authState.role !== "adm";
     if (!authStatusNode) return;
     if (!authState.username) {
       authStatusNode.innerHTML = "";
@@ -387,7 +418,26 @@
       : authState.syncStatus === "error"
         ? "error"
         : "";
-    authStatusNode.innerHTML = `<span class="sync-badge ${syncClass}">${escapeHTML(syncText)}</span><span class="user-pill">${escapeHTML(authState.username)}</span><button class="btn outline small" type="button" data-logout>Sair</button>`;
+    const roleBadge = authState.role === "adm" ? " (ADM)" : "";
+    authStatusNode.innerHTML = `<span class="sync-badge ${syncClass}">${escapeHTML(syncText)}</span><span class="user-pill">${escapeHTML(authState.username)}${roleBadge}</span><button class="btn outline small" type="button" data-logout>Sair</button>`;
+  }
+
+  async function loadAdminUsers() {
+    if (authState.role !== "adm") return;
+    admLoading = true;
+    render();
+    try {
+      const response = await fetch("/api/admin", { credentials: "same-origin" });
+      if (response.ok) {
+        const payload = await response.json();
+        admUsers = Array.isArray(payload.users) ? payload.users : [];
+      }
+    } catch {
+      notify("Não foi possível carregar a lista de usuários.");
+    } finally {
+      admLoading = false;
+      render();
+    }
   }
 
   async function pushStoreToCloud(payload = store, { keepalive = false, reason = "auto", force = false } = {}) {
@@ -503,9 +553,14 @@
       if (response.ok) {
         const payload = await response.json();
         authState.username = payload.username || "marcos";
+        authState.role = payload.role || "user";
         authState.syncStatus = "saved";
         authState.error = "";
         cloudUpdatedAt = payload.updatedAt || "";
+        if (authState.role === "adm") {
+          page = "adm";
+          loadAdminUsers();
+        }
         const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
         const pendingCached = hasPending ? localStorage.getItem(CLOUD_CACHE_KEY) : null;
         if (pendingCached) {
@@ -564,6 +619,7 @@
   }
 
   async function requestCompanyNameAuthorization(nextPayer) {
+    if (authState.role === "adm") return true;
     if (nextPayer === store.settings.payer) return true;
     const password = window.prompt("Digite a senha para alterar o nome da empresa:");
     if (password === null) return false;
@@ -925,6 +981,7 @@
       recibos: renderReceipts,
       equipe: renderTeam,
       configuracoes: renderSettings,
+      adm: renderAdmin,
     };
     const conflictBanner = cloudConflict
       ? '<div class="warn-box" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span><strong>Conflito de edição:</strong> outro navegador ou aba salvou alterações mais recentes no banco de dados. Clique ao lado para carregar a versão mais recente antes de continuar.</span><button class="btn small" type="button" data-pull-cloud-now>Carregar dados mais recentes</button></div>'
@@ -1382,6 +1439,100 @@
       ? `<div class="toolbar"><input class="search-input" type="search" data-team-search value="${escapeHTML(teamQuery)}" placeholder="Buscar funcionário por nome ou função..." aria-label="Buscar funcionário"></div>`
       : "";
     return `${pageHeader("Equipe", "Cadastre os funcionários, funções e valores das diárias e da hora trabalhada.")}<section class="card section"><div class="section-head"><div><h2>Valores gerais da equipe</h2><p>Aplicar atualiza os valores de todas as pessoas cadastradas. Depois, você pode ajustar qualquer funcionário manualmente.</p></div></div><form id="team-rates-form"><div class="form-grid"><div class="field"><label for="team-day-rate">Valor geral do dia (R$)</label><input id="team-day-rate" name="rateDay" type="number" min="0" step="0.01" value="${escapeHTML(store.settings.generalRateDay)}" required></div><div class="field"><label for="team-night-rate">Valor geral da noite (R$)</label><input id="team-night-rate" name="rateNight" type="number" min="0" step="0.01" value="${escapeHTML(store.settings.generalRateNight)}" required></div><div class="field"><label for="team-hour-rate">Valor geral da hora (R$)</label><input id="team-hour-rate" name="rateHour" type="number" min="0" step="0.01" value="${escapeHTML(store.settings.generalRateHour)}" required></div></div><button class="btn" type="submit">Aplicar valores à equipe</button></form></section><section class="card section"><div class="section-head"><div><h2 data-person-form-title>Adicionar funcionário</h2><p>Os valores de dia, noite e hora podem ser diferentes; dobras (DN) somam dia + noite e horas extras somam ao valor da hora.</p></div></div><form id="person-form"><input type="hidden" name="id"><div class="form-grid"><div class="field"><label for="person-name">Nome *</label><input id="person-name" name="name" autocomplete="name" required></div><div class="field"><label for="person-role">Função</label><input id="person-role" name="role" placeholder="Ex.: Garçom"></div><div class="field"><label for="person-shift-type">Turno principal</label><select id="person-shift-type" name="defaultShiftType"><option value="">Não informado</option><option value="D">Dia</option><option value="N">Noite</option><option value="DN">Ambos / Dobra</option></select></div><div class="field"><label for="person-document">CPF/RG (opcional)</label><input id="person-document" name="document"></div><div class="field"><label for="person-day">Diária de dia (R$) *</label><input id="person-day" name="rateDay" type="number" min="0" step="0.01" value="${escapeHTML(store.settings.generalRateDay)}" required></div><div class="field"><label for="person-night">Diária de noite (R$) *</label><input id="person-night" name="rateNight" type="number" min="0" step="0.01" value="${escapeHTML(store.settings.generalRateNight)}" required></div><div class="field"><label for="person-hour">Valor da hora (R$) *</label><input id="person-hour" name="rateHour" type="number" min="0" step="0.01" value="${escapeHTML(store.settings.generalRateHour)}" required></div></div><div class="actions"><button class="btn" type="submit" data-person-submit>Adicionar funcionário</button><button class="btn outline" type="button" data-cancel-edit hidden>Cancelar edição</button></div></form></section><section class="card section"><div class="section-head"><div><h2>Funcionários cadastrados</h2><p>${store.people.length} pessoa(s) na equipe.</p></div></div>${searchToolbar}<div data-team-list>${teamListMarkup()}</div></section>`;
+  }
+
+  function renderAdmin() {
+    if (authState.role !== "adm") {
+      return '<section class="card section"><div class="empty">Acesso restrito ao administrador.</div></section>';
+    }
+    const clubOptions = MOMENTUM_CLUBS.map((club) => (
+      `<option value="${escapeHTML(club.id)}" ${admFormDraft.presetId === club.id ? "selected" : ""}>${escapeHTML(club.enterprise)} · ${escapeHTML(club.clubName)} (${escapeHTML(club.city)})</option>`
+    )).join("");
+
+    const isEditing = Boolean(admEditingUsername);
+    const userRows = admUsers.length
+      ? admUsers.map((entry) => {
+        const clubInfo = [entry.enterprise, entry.clubName].filter(Boolean).join(" · ") || "—";
+        const updatedLabel = entry.updatedAt ? new Date(entry.updatedAt).toLocaleString("pt-BR") : "—";
+        return `<tr>
+          <td><strong>${escapeHTML(entry.username)}</strong> <span class="badge-role ${entry.role === "adm" ? "adm" : ""}">${escapeHTML(entry.role)}</span></td>
+          <td>${escapeHTML(clubInfo)}<div class="sub-cell">${escapeHTML(entry.city || "—")}</div></td>
+          <td>${escapeHTML(entry.payer || "—")}${entry.cnpj ? `<div class="sub-cell">CNPJ: ${escapeHTML(entry.cnpj)}</div>` : ""}</td>
+          <td class="numeric">${entry.peopleCount}</td>
+          <td class="numeric">${entry.receiptsCount}</td>
+          <td>${escapeHTML(updatedLabel)}</td>
+          <td><div class="actions"><button class="btn outline small" type="button" data-adm-edit-user="${escapeHTML(entry.username)}">Editar</button>${entry.username !== "adm" ? `<button class="btn danger small" type="button" data-adm-delete-user="${escapeHTML(entry.username)}">Excluir</button>` : ""}</div></td>
+        </tr>`;
+      }).join("")
+      : `<tr><td colspan="7" style="text-align:center;padding:18px;color:var(--muted)">${admLoading ? "Carregando usuários..." : "Nenhum usuário encontrado."}</td></tr>`;
+
+    const clubRefRows = MOMENTUM_CLUBS.map((club) => (
+      `<tr><td>${escapeHTML(club.clubName)}</td><td>${escapeHTML(club.enterprise)}</td><td>${escapeHTML(club.city)}</td><td>${escapeHTML(club.cnpj)}</td></tr>`
+    )).join("");
+
+    return `${pageHeader("Painel ADM · Usuários e Clubes", "Crie acessos individuais para cada clube/cessionário e configure exatamente quem aparece no campo 'Recebi(emos) de' do recibo.", '<button class="btn outline" type="button" data-adm-refresh>Atualizar lista</button>')}
+    <section class="card section">
+      <div class="adm-info-box">
+        <strong>Referência oficial Momentum / SLIM:</strong><br>
+        • <strong>Momentum Empreendimentos Imobiliários Ltda.:</strong> CNPJ <code>${MOMENTUM_CNPJ}</code><br>
+        • <strong>SLIM (Sistema de Lazer Integrado — 13 clubes):</strong> CNPJ <code>${SLIM_CNPJ}</code><br>
+        • <strong>Cessionários individuais</strong> (restaurantes/lanchonetes terceirizados de cada clube, como <em>ANDRIEA CLEMENTE DA SILA SEVERINI</em> em Pardinho) não são divulgados em lista única pública pela Momentum; preencha o nome e o CNPJ do cessionário abaixo ao criar o acesso para sair correto no recibo.
+      </div>
+      <div class="section-head"><div><h2>${isEditing ? `Editando usuário: ${escapeHTML(admEditingUsername)}` : "Criar novo usuário"}</h2><p>${isEditing ? "Atualize o cessionário, clube, cidade ou defina uma nova senha." : "Escolha o clube da Momentum/SLIM ou preencha manualmente o cessionário que aparecerá nos recibos."}</p></div></div>
+      <form id="adm-user-form">
+        <input type="hidden" name="mode" value="${isEditing ? "update" : "create"}">
+        <div class="form-grid">
+          <div class="field wide">
+            <label for="adm-club-preset">Selecionar Clube / Empreendimento Momentum</label>
+            <select id="adm-club-preset" data-adm-club-preset>
+              <option value="">Personalizado / escolher manualmente...</option>
+              ${clubOptions}
+            </select>
+          </div>
+          <div class="field">
+            <label for="adm-enterprise">Empreendimento</label>
+            <input id="adm-enterprise" name="enterprise" value="${escapeHTML(admFormDraft.enterprise)}" placeholder="Ex.: Ninho Verde II Eco Residence">
+          </div>
+          <div class="field">
+            <label for="adm-club-name">Nome do Clube</label>
+            <input id="adm-club-name" name="clubName" value="${escapeHTML(admFormDraft.clubName)}" placeholder="Ex.: Clube de Campo Ninho Verde II">
+          </div>
+          <div class="field">
+            <label for="adm-city">Cidade padrão</label>
+            <input id="adm-city" name="city" value="${escapeHTML(admFormDraft.city)}" required>
+          </div>
+          <div class="field wide">
+            <label for="adm-cessionario">Cessionário / Empresa (aparece no recibo em "Recebi(emos) de") *</label>
+            <input id="adm-cessionario" name="cessionario" value="${escapeHTML(admFormDraft.cessionario)}" placeholder="Ex.: ANDREIA CLEMENTE DA SILVA SEVERINI LTDA" required>
+          </div>
+          <div class="field">
+            <label for="adm-cnpj">CNPJ do Cessionário (opcional)</label>
+            <input id="adm-cnpj" name="cnpj" value="${escapeHTML(admFormDraft.cnpj)}" placeholder="00.000.000/0001-00">
+          </div>
+          <div class="field">
+            <label for="adm-username">Usuário de login *</label>
+            <input id="adm-username" name="username" value="${escapeHTML(admEditingUsername)}" placeholder="ex.: joao.nv2" ${isEditing ? "readonly" : "required"}>
+          </div>
+          <div class="field">
+            <label for="adm-password">${isEditing ? "Nova senha (deixe em branco para manter)" : "Senha de acesso *"}</label>
+            <input id="adm-password" name="password" type="password" placeholder="${isEditing ? "Manter senha atual" : "Mínimo 3 caracteres"}" ${isEditing ? "" : "required"}>
+          </div>
+          ${isEditing ? "" : `<div class="field"><label for="adm-seed-mode">Base inicial do usuário</label><select id="adm-seed-mode" name="seedMode"><option value="empty">Planilha vazia (recomendado para novo cliente)</option><option value="template">Com equipe modelo</option></select></div>`}
+        </div>
+        <div class="actions">
+          <button class="btn" type="submit">${isEditing ? "Salvar alterações do usuário" : "Criar usuário e banco"}</button>
+          ${isEditing ? '<button class="btn outline" type="button" data-adm-cancel-edit>Cancelar edição</button>' : ""}
+        </div>
+      </form>
+    </section>
+    <section class="card section">
+      <div class="section-head"><div><h2>Usuários cadastrados (${admUsers.length})</h2><p>Cada usuário possui banco de dados isolado no Neon Postgres.</p></div></div>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Usuário</th><th>Clube / Empreendimento</th><th>Pagador no Recibo (Cessionário)</th><th class="numeric">Equipe</th><th class="numeric">Recibos</th><th>Atualizado em</th><th>Ações</th></tr></thead><tbody>${userRows}</tbody></table></div>
+    </section>
+    <section class="card section">
+      <div class="section-head"><div><h2>Catálogo dos 13 Clubes SLIM · Momentum</h2><p>Consulte rapidamente os empreendimentos, cidades e CNPJ base do SLIM.</p></div></div>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Clube</th><th>Empreendimento</th><th>Cidade</th><th>CNPJ SLIM</th></tr></thead><tbody>${clubRefRows}</tbody></table></div>
+    </section>`;
   }
 
   function renderSettings() {
@@ -2456,12 +2607,70 @@
       return;
     }
 
+    const admRefreshBtn = event.target.closest("[data-adm-refresh]");
+    if (admRefreshBtn) {
+      await loadAdminUsers();
+      notify("Lista de usuários atualizada.");
+      return;
+    }
+
+    const admCancelBtn = event.target.closest("[data-adm-cancel-edit]");
+    if (admCancelBtn) {
+      admEditingUsername = "";
+      admFormDraft = { presetId: "", enterprise: "", clubName: "", city: "Pardinho", cessionario: "", cnpj: "" };
+      render();
+      return;
+    }
+
+    const admEditBtn = event.target.closest("[data-adm-edit-user]");
+    if (admEditBtn) {
+      const target = admUsers.find((entry) => entry.username === admEditBtn.dataset.admEditUser);
+      if (!target) return;
+      admEditingUsername = target.username;
+      const cleanCessionario = String(target.payer || "").replace(/\s*·\s*CNPJ\s*.*$/i, "").trim();
+      admFormDraft = {
+        presetId: "",
+        enterprise: target.enterprise || "",
+        clubName: target.clubName || "",
+        city: target.city || "Pardinho",
+        cessionario: cleanCessionario,
+        cnpj: target.cnpj || "",
+      };
+      render();
+      return;
+    }
+
+    const admDeleteBtn = event.target.closest("[data-adm-delete-user]");
+    if (admDeleteBtn) {
+      const targetUsername = admDeleteBtn.dataset.admDeleteUser;
+      if (!window.confirm(`Excluir o usuário "${targetUsername}" e todos os dados dele no banco de dados? Esta ação não pode ser desfeita.`)) return;
+      try {
+        const response = await fetch("/api/admin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ action: "delete", username: targetUsername }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) return notify(payload.error || "Erro ao excluir usuário.");
+        if (admEditingUsername === targetUsername) admEditingUsername = "";
+        await loadAdminUsers();
+        notify(`Usuário "${targetUsername}" excluído.`);
+      } catch {
+        notify("Erro de conexão ao excluir usuário.");
+      }
+      return;
+    }
+
     const logoutBtn = event.target.closest("[data-logout]");
     if (logoutBtn) {
       await fetch("/api/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
       authState.username = null;
+      authState.role = "user";
       authState.syncStatus = "idle";
       authState.error = "";
+      admUsers = [];
+      admEditingUsername = "";
       render();
       return;
     }
@@ -2662,6 +2871,25 @@
       return;
     }
 
+    if (event.target.matches("[data-adm-club-preset]")) {
+      const club = MOMENTUM_CLUBS.find((entry) => entry.id === event.target.value);
+      admFormDraft.presetId = event.target.value;
+      if (club) {
+        admFormDraft.enterprise = club.enterprise;
+        admFormDraft.clubName = club.clubName;
+        admFormDraft.city = club.city;
+        if (!admFormDraft.cnpj) admFormDraft.cnpj = club.cnpj;
+        const form = document.querySelector("#adm-user-form");
+        if (form) {
+          form.elements.enterprise.value = club.enterprise;
+          form.elements.clubName.value = club.clubName;
+          form.elements.city.value = club.city;
+          if (!form.elements.cnpj.value.trim()) form.elements.cnpj.value = club.cnpj;
+        }
+      }
+      return;
+    }
+
     if (event.target.matches("[data-print-select]")) {
       const id = event.target.dataset.printSelect;
       if (event.target.checked) selectedPrintIds.add(id);
@@ -2727,6 +2955,7 @@
           return;
         }
         authState.username = payload.username || username.toLowerCase();
+        authState.role = payload.role || "user";
         authState.syncStatus = "saved";
         authState.error = "";
         authState.submitting = false;
@@ -2736,12 +2965,59 @@
           store = sanitizeStore(payload.data);
           saveStore({ syncCloud: false });
         }
+        if (authState.role === "adm") {
+          page = "adm";
+          loadAdminUsers();
+        } else if (page === "adm") {
+          page = "escala";
+        }
         render();
         notify(`Bem-vindo, ${authState.username}!`);
       } catch {
         authState.error = "Erro de conexão ao tentar entrar.";
         authState.submitting = false;
         render();
+      }
+      return;
+    }
+
+    if (event.target.matches("#adm-user-form")) {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      const mode = String(data.get("mode") || "create");
+      const username = String(data.get("username") || "").trim().toLowerCase();
+      const password = String(data.get("password") || "");
+      const cessionario = String(data.get("cessionario") || "").trim();
+      const cnpj = String(data.get("cnpj") || "").trim();
+      const clubName = String(data.get("clubName") || "").trim();
+      const enterprise = String(data.get("enterprise") || "").trim();
+      const city = String(data.get("city") || "").trim();
+      const seedMode = String(data.get("seedMode") || "empty");
+      try {
+        const response = await fetch("/api/admin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            action: mode === "update" ? "update" : "create",
+            username,
+            password,
+            cessionario,
+            cnpj,
+            clubName,
+            enterprise,
+            city,
+            seedMode,
+          }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) return notify(payload.error || "Erro ao salvar usuário.");
+        admEditingUsername = "";
+        admFormDraft = { presetId: "", enterprise: "", clubName: "", city: "Pardinho", cessionario: "", cnpj: "" };
+        await loadAdminUsers();
+        notify(mode === "update" ? `Usuário "${username}" atualizado!` : `Usuário "${username}" criado com sucesso!`);
+      } catch {
+        notify("Erro de conexão ao salvar usuário.");
       }
       return;
     }
