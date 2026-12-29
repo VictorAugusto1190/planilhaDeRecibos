@@ -20,7 +20,7 @@
     { id: "rsc4-iate", enterprise: "Riviera de Santa Cristina IV", clubName: "Iate Clube IV", city: "Arandu", cnpj: SLIM_CNPJ },
     { id: "rsc13-marina", enterprise: "Riviera de Santa Cristina XIII", clubName: "Clube Marina", city: "Paranapanema", cnpj: SLIM_CNPJ },
     { id: "rsc13-iate", enterprise: "Riviera de Santa Cristina XIII", clubName: "Iate Clube XIII", city: "Paranapanema", cnpj: SLIM_CNPJ },
-    { id: "sb1", enterprise: "Santa Bárbara Resort Residence", clubName: "Clube de Campo Santa Bárbara I", city: "Águas de Santa Bárbara", cnpj: SLIM_CNPJ },
+    { id: "sb1", enterprise: "Santa Bárbara Resort Residence", clubName: "Clube de Campo Santa Bárbara I", city: "Águas de Santa Bárbara", cnpj: "55.065.030/0001-78", defaultPayer: "AAB COMERCIO DE ALIMENTOS LTDA" },
     { id: "sb2", enterprise: "Santa Bárbara Resort Residence", clubName: "Clube de Campo Santa Bárbara II", city: "Águas de Santa Bárbara", cnpj: SLIM_CNPJ },
     { id: "tsc5-jurumirim", enterprise: "Terras de Sta. Cristina V", clubName: "Clube Jurumirim", city: "Itaí", cnpj: SLIM_CNPJ },
   ];
