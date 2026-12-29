@@ -1025,7 +1025,7 @@
     const conflictBanner = cloudConflict
       ? '<div class="warn-box" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span><strong>Conflito de edição:</strong> outro navegador ou aba salvou alterações mais recentes no banco de dados. Clique ao lado para carregar a versão mais recente antes de continuar.</span><button class="btn small" type="button" data-pull-cloud-now>Carregar dados mais recentes</button></div>'
       : "";
-    const syncBanner = authState.role !== "adm" && !localSyncDismissed && hasLocalBrowserBackup()
+    const syncBanner = authState.username === "marcos" && !localSyncDismissed && hasLocalBrowserBackup()
       ? '<div class="sync-banner"><span>Encontramos dados salvos localmente neste navegador. Deseja enviá-los para o banco de dados na nuvem?</span><div class="actions"><button class="btn small" type="button" data-sync-local-cloud>Enviar dados deste navegador para a nuvem</button><button class="btn outline small" type="button" data-dismiss-local-sync>Agora não</button></div></div>'
       : "";
     app.innerHTML = `${conflictBanner}${syncBanner}${(views[page] || renderSchedule)()}`;
@@ -1586,7 +1586,7 @@
             <label for="adm-password">${isEditing ? "Nova senha (deixe em branco para manter)" : "Senha de acesso *"}</label>
             <input id="adm-password" name="password" type="password" placeholder="${isEditing ? "Manter senha atual" : "Mínimo 3 caracteres"}" ${isEditing ? "" : "required"}>
           </div>
-          ${isEditing ? "" : `<div class="field"><label for="adm-seed-mode">Base inicial do usuário</label><select id="adm-seed-mode" name="seedMode"><option value="empty">Planilha vazia (recomendado para novo cliente)</option><option value="template">Com equipe modelo</option></select></div>`}
+          ${isEditing ? "" : `<div class="field"><label for="adm-seed-mode">Base inicial do usuário</label><select id="adm-seed-mode" name="seedMode"><option value="empty">Planilha vazia (0 funcionários - recomendado)</option><option value="template">Com equipe modelo do Marcos (37 funcionários)</option></select></div>`}
         </div>
         <div class="actions">
           <button class="btn" type="submit">${isEditing ? "Salvar alterações do usuário" : "Criar usuário e banco"}</button>
@@ -2862,10 +2862,20 @@
         + "ATENÇÃO: Esta opção APAGA todos os funcionários adicionados, marcações, horas e recibos emitidos (tanto na tela quanto no banco de dados na nuvem) e restaura os dados iniciais de novembro de 2026.\n\n"
         + "Deseja realmente resetar todo o banco?",
       )) return;
-      const initialStore = emptyStore();
+      const initialStore = authState.username === "marcos"
+        ? emptyStore()
+        : {
+          version: 5,
+          people: [],
+          shifts: {},
+          hours: {},
+          receipts: [],
+          nextReceiptNo: 1,
+          settings: { ...store.settings },
+        };
       if (!(await requestCompanyNameAuthorization(initialStore.settings.payer))) return;
       store = initialStore;
-      selectedMonth = "2026-11";
+      selectedMonth = authState.username === "marcos" ? "2026-11" : localMonthString();
       summaryWeek = "all";
       receiptStartDate = "";
       receiptEndDate = "";
