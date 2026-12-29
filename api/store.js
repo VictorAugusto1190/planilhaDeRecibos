@@ -39,6 +39,29 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: "Estrutura de dados inválida." });
       }
 
+      const force = Boolean(body?.force);
+      const expectedUpdatedAt = body?.expectedUpdatedAt ? String(body.expectedUpdatedAt) : "";
+      if (!force && expectedUpdatedAt) {
+        const currentRows = await sql`
+          SELECT data, updated_at
+          FROM app_stores
+          WHERE username = ${username}
+          LIMIT 1
+        `;
+        if (!currentRows.length) {
+          return res.status(404).json({ error: "Usuário não encontrado." });
+        }
+        const currentIso = new Date(currentRows[0].updated_at).toISOString();
+        const expectedIso = new Date(expectedUpdatedAt).toISOString();
+        if (currentIso !== expectedIso) {
+          return res.status(409).json({
+            error: "Conflito: outro navegador ou aba salvou alterações mais recentes.",
+            serverUpdatedAt: currentRows[0].updated_at,
+            serverData: currentRows[0].data,
+          });
+        }
+      }
+
       const updated = await sql`
         UPDATE app_stores
         SET data = ${JSON.stringify(data)}::jsonb, updated_at = NOW()

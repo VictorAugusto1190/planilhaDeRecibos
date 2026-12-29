@@ -77,6 +77,10 @@
   let cloudSaveTimer = null;
   let cloudRetryTimer = null;
   let cloudRetryCount = 0;
+  let cloudUpdatedAt = "";
+  let cloudSaveInFlight = false;
+  let cloudSaveQueued = null;
+  let cloudConflict = false;
   let localSyncDismissed = false;
   let authState = {
     checking: true,
@@ -332,7 +336,7 @@
     }
   }
 
-  function saveStore({ syncCloud = true, immediate = false, reason = "auto" } = {}) {
+  function saveStore({ syncCloud = true, immediate = false, reason = "auto", force = false } = {}) {
     try {
       const targetKey = authState.username ? CLOUD_CACHE_KEY : STORAGE_KEY;
       localStorage.setItem(targetKey, JSON.stringify(store));
@@ -340,7 +344,7 @@
         localStorage.setItem(PENDING_SYNC_KEY, "1");
         if (immediate) {
           clearTimeout(cloudSaveTimer);
-          pushStoreToCloud(store, { reason });
+          pushStoreToCloud(store, { reason, force });
         } else {
           scheduleCloudSave(reason);
         }
@@ -386,10 +390,15 @@
     authStatusNode.innerHTML = `<span class="sync-badge ${syncClass}">${escapeHTML(syncText)}</span><span class="user-pill">${escapeHTML(authState.username)}</span><button class="btn outline small" type="button" data-logout>Sair</button>`;
   }
 
-  async function pushStoreToCloud(payload = store, { keepalive = false, reason = "auto" } = {}) {
+  async function pushStoreToCloud(payload = store, { keepalive = false, reason = "auto", force = false } = {}) {
     if (!authState.username) return false;
+    if (cloudSaveInFlight && !keepalive) {
+      cloudSaveQueued = { reason, force };
+      return false;
+    }
     clearTimeout(cloudSaveTimer);
     clearTimeout(cloudRetryTimer);
+    if (!keepalive) cloudSaveInFlight = true;
     authState.syncStatus = "saving";
     renderAuthHeader();
     try {
@@ -398,7 +407,12 @@
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         keepalive,
-        body: JSON.stringify({ data: payload, reason }),
+        body: JSON.stringify({
+          data: payload,
+          reason,
+          force,
+          expectedUpdatedAt: force ? "" : cloudUpdatedAt,
+        }),
       });
       if (response.status === 401) {
         authState.username = null;
@@ -407,7 +421,21 @@
         render();
         return false;
       }
+      if (response.status === 409) {
+        const conflictBody = await response.json().catch(() => ({}));
+        cloudConflict = true;
+        cloudSaveQueued = null;
+        localStorage.removeItem(PENDING_SYNC_KEY);
+        authState.syncStatus = "error";
+        if (conflictBody.serverUpdatedAt) cloudUpdatedAt = conflictBody.serverUpdatedAt;
+        render();
+        notify("Conflito: outro navegador/aba salvou dados mais recentes. Puxe os dados do banco para atualizar.");
+        return false;
+      }
       if (!response.ok) throw new Error("Falha ao salvar");
+      const savedBody = await response.json().catch(() => ({}));
+      if (savedBody.updatedAt) cloudUpdatedAt = savedBody.updatedAt;
+      cloudConflict = false;
       cloudRetryCount = 0;
       localStorage.removeItem(PENDING_SYNC_KEY);
       authState.syncStatus = "saved";
@@ -420,12 +448,40 @@
         cloudRetryCount += 1;
         notify("Falha momentânea ao salvar na nuvem. Tentando novamente...");
         cloudRetryTimer = setTimeout(() => {
-          pushStoreToCloud(store, { reason: "retry" });
+          pushStoreToCloud(store, { reason: "retry", force });
         }, 2000 * cloudRetryCount);
       } else if (!keepalive) {
         notify("Atenção: não foi possível salvar na nuvem. Verifique sua conexão.");
       }
       return false;
+    } finally {
+      if (!keepalive) {
+        cloudSaveInFlight = false;
+        if (cloudSaveQueued) {
+          const next = cloudSaveQueued;
+          cloudSaveQueued = null;
+          pushStoreToCloud(store, next);
+        }
+      }
+    }
+  }
+
+  async function refreshFromCloudIfIdle() {
+    if (!authState.username || cloudSaveInFlight || cloudConflict) return;
+    if (localStorage.getItem(PENDING_SYNC_KEY) === "1") return;
+    try {
+      const response = await fetch("/api/store", { credentials: "same-origin" });
+      if (!response.ok) return;
+      const payload = await response.json();
+      if (payload.updatedAt && payload.updatedAt !== cloudUpdatedAt && payload.data) {
+        cloudUpdatedAt = payload.updatedAt;
+        store = sanitizeStore(payload.data);
+        saveStore({ syncCloud: false });
+        render();
+        notify("Dados atualizados automaticamente da nuvem.");
+      }
+    } catch {
+      // Ignore background refresh errors
     }
   }
 
@@ -449,12 +505,13 @@
         authState.username = payload.username || "marcos";
         authState.syncStatus = "saved";
         authState.error = "";
+        cloudUpdatedAt = payload.updatedAt || "";
         const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
         const pendingCached = hasPending ? localStorage.getItem(CLOUD_CACHE_KEY) : null;
         if (pendingCached) {
           try {
             store = sanitizeStore(JSON.parse(pendingCached));
-            await pushStoreToCloud(store, { reason: "recover-pending" });
+            await pushStoreToCloud(store, { reason: "recover-pending", force: true });
             notify("Alterações pendentes enviadas para a nuvem.");
           } catch {
             if (payload.data) store = sanitizeStore(payload.data);
@@ -483,7 +540,7 @@
       const nextStore = sanitizeStore(parsed);
       store = nextStore;
       localSyncDismissed = true;
-      const ok = await pushStoreToCloud(store);
+      const ok = await pushStoreToCloud(store, { reason: "sync-local-browser", force: true });
       if (ok) {
         localStorage.setItem(SYNCED_FLAG_KEY, "1");
         saveStore({ syncCloud: false });
@@ -869,10 +926,13 @@
       equipe: renderTeam,
       configuracoes: renderSettings,
     };
+    const conflictBanner = cloudConflict
+      ? '<div class="warn-box" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span><strong>Conflito de edição:</strong> outro navegador ou aba salvou alterações mais recentes no banco de dados. Clique ao lado para carregar a versão mais recente antes de continuar.</span><button class="btn small" type="button" data-pull-cloud-now>Carregar dados mais recentes</button></div>'
+      : "";
     const syncBanner = !localSyncDismissed && hasLocalBrowserBackup()
       ? '<div class="sync-banner"><span>Encontramos dados salvos localmente neste navegador. Deseja enviá-los para o banco de dados na nuvem?</span><div class="actions"><button class="btn small" type="button" data-sync-local-cloud>Enviar dados deste navegador para a nuvem</button><button class="btn outline small" type="button" data-dismiss-local-sync>Agora não</button></div></div>'
       : "";
-    app.innerHTML = `${syncBanner}${(views[page] || renderSchedule)()}`;
+    app.innerHTML = `${conflictBanner}${syncBanner}${(views[page] || renderSchedule)()}`;
   }
 
   function pageHeader(title, subtitle, actions = "") {
@@ -2111,7 +2171,7 @@
       }
       receiptDraft.checkedIds = null;
       receiptDraft.customReason = false;
-      if (saveStore()) {
+      if (saveStore({ immediate: true, reason: "emit-period-person" })) {
         selectedReceiptId = receipt.id;
         selectedPrintIds.add(receipt.id);
         render();
@@ -2148,7 +2208,7 @@
         if (receipt) created.push(receipt);
       });
 
-      if (created.length && saveStore()) {
+      if (created.length && saveStore({ immediate: true, reason: "emit-period-all" })) {
         selectedReceiptId = created[0].id;
         created.forEach((receipt) => selectedPrintIds.add(receipt.id));
         receiptDraft.checkedIds = null;
@@ -2204,7 +2264,7 @@
         delete store.hours[shift.id];
         if (editingReceiptId && receiptDraft.checkedIds) receiptDraft.checkedIds.delete(shift.id);
       });
-      if (saveStore()) {
+      if (saveStore({ immediate: true, reason: "clear-person-month" })) {
         render();
         notify(`Marcações de ${person.name} limpas.`);
       }
@@ -2226,7 +2286,7 @@
         delete store.hours[id];
         if (editingReceiptId && receiptDraft.checkedIds) receiptDraft.checkedIds.delete(id);
       });
-      if (saveStore()) {
+      if (saveStore({ immediate: true, reason: "clear-month" })) {
         render();
         notify(`Escala de ${monthLabel()} limpa.`);
       }
@@ -2317,7 +2377,7 @@
       receiptDraft.checkedIds = null;
       receiptDraft.customReason = false;
       receiptDraft.periodKey = "";
-      if (saveStore()) {
+      if (saveStore({ immediate: true, reason: "delete-receipt" })) {
         render();
         notify(`Recibo nº ${receipt.number} excluído. Diárias liberadas.`);
       }
@@ -2337,7 +2397,7 @@
       receiptDraft.checkedIds = null;
       receiptDraft.customReason = false;
       receiptDraft.periodKey = "";
-      if (saveStore()) {
+      if (saveStore({ immediate: true, reason: "delete-all-receipts" })) {
         render();
         notify(`${count} recibo(s) excluído(s). Diárias e horas liberadas.`);
       }
@@ -2382,7 +2442,7 @@
         receiptDraft.checkedIds = null;
         receiptDraft.customReason = false;
       }
-      if (saveStore()) {
+      if (saveStore({ immediate: true, reason: "remove-person" })) {
         render();
         notify(`${person.name} removido(a).`);
       }
@@ -2406,6 +2466,28 @@
       return;
     }
 
+    const pullNowBtn = event.target.closest("[data-pull-cloud-now]");
+    if (pullNowBtn) {
+      try {
+        const response = await fetch("/api/store", { credentials: "same-origin" });
+        if (response.ok) {
+          const payload = await response.json();
+          if (payload.data) {
+            cloudUpdatedAt = payload.updatedAt || "";
+            cloudConflict = false;
+            store = sanitizeStore(payload.data);
+            saveStore({ syncCloud: false });
+            authState.syncStatus = "saved";
+            render();
+            notify("Dados atualizados com a versão mais recente do banco.");
+          }
+        }
+      } catch {
+        notify("Erro ao carregar dados do banco.");
+      }
+      return;
+    }
+
     const pullCloudBtn = event.target.closest("[data-pull-cloud]");
     if (pullCloudBtn) {
       if (!window.confirm(
@@ -2425,6 +2507,8 @@
         if (!response.ok) throw new Error("Falha ao buscar");
         const payload = await response.json();
         if (payload.data) {
+          cloudUpdatedAt = payload.updatedAt || "";
+          cloudConflict = false;
           store = sanitizeStore(payload.data);
           saveStore({ syncCloud: false });
         }
@@ -2483,7 +2567,7 @@
       selectedPrintIds.clear();
       receiptDraft = { personId: "", month: "", periodKey: "", checkedIds: null, reason: "", customReason: false, date: "", city: "" };
       if (saveStore({ syncCloud: false })) {
-        await pushStoreToCloud(store);
+        await pushStoreToCloud(store, { reason: "reset-store", force: true });
         render();
         notify("Banco de dados resetado para os dados iniciais.");
       }
@@ -2607,7 +2691,7 @@
           receiptStartDate = "";
           receiptEndDate = "";
           receiptDraft = { personId: "", month: "", periodKey: "", checkedIds: null, reason: "", customReason: false, date: "", city: "" };
-          if (saveStore()) {
+          if (saveStore({ immediate: true, reason: "import-backup", force: true })) {
             render();
             notify("Backup importado com sucesso.");
           }
@@ -2646,8 +2730,11 @@
         authState.syncStatus = "saved";
         authState.error = "";
         authState.submitting = false;
+        cloudUpdatedAt = payload.updatedAt || "";
+        cloudConflict = false;
         if (payload.data) {
           store = sanitizeStore(payload.data);
+          saveStore({ syncCloud: false });
         }
         render();
         notify(`Bem-vindo, ${authState.username}!`);
@@ -2673,7 +2760,7 @@
       store.settings.generalRateNight = rateNight;
       store.settings.generalRateHour = rateHour;
       store.people = store.people.map((person) => ({ ...person, rateDay, rateNight, rateHour }));
-      if (saveStore()) {
+      if (saveStore({ immediate: true, reason: "team-rates" })) {
         render();
         notify("Valores gerais aplicados a toda a equipe.");
       }
@@ -2701,6 +2788,11 @@
         rateNight,
         rateHour,
       };
+      if (!id && store.people.some((person) => person.name.trim().toLowerCase() === name.toLowerCase())) {
+        if (!window.confirm(`Já existe um funcionário chamado "${name}" na equipe. Deseja cadastrar mesmo assim?`)) {
+          return;
+        }
+      }
       if (id) {
         const index = store.people.findIndex((person) => person.id === id);
         if (index >= 0) store.people[index] = { ...store.people[index], ...values };
@@ -2739,7 +2831,7 @@
       store.settings = { ...store.settings, payer: payerToSave, city };
       store.nextReceiptNo = nextReceiptNo;
       receiptDraft.city = city;
-      if (saveStore()) {
+      if (saveStore({ immediate: true, reason: "settings" })) {
         render();
         notify(payerChangeRejected
           ? "Senha incorreta. O nome da empresa não foi alterado; as demais configurações foram salvas."
@@ -2811,7 +2903,13 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden" && authState.username && localStorage.getItem(PENDING_SYNC_KEY) === "1") {
       pushStoreToCloud(store, { keepalive: true, reason: "hidden" });
+    } else if (document.visibilityState === "visible") {
+      refreshFromCloudIfIdle();
     }
+  });
+
+  window.addEventListener("focus", () => {
+    refreshFromCloudIfIdle();
   });
 
   checkSession();
